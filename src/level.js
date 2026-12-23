@@ -29,8 +29,8 @@ export function tuning(n) {
   return {
     d,
     speed: 46 + 30 * d + Math.min(n - 1, 80) * .22, // m/s for the starter plane
-    gap: lerp(3, 2.05, d),     // seconds between rings
-    ring: lerp(9, 6, d),       // ring radius in metres
+    gap: lerp(3, 1.7, d),     // seconds between rings
+    ring: lerp(9, 5, d),       // ring radius in metres
     chunks: Math.min(12, 5 + Math.floor(n * .45)),
   };
 }
@@ -52,7 +52,7 @@ export function makeLevel(n, seed, planeSpeed = 1) {
 
   // ---- course cursor: rings are laid down in seconds of flight, then converted to metres
   let s = RUNWAY_END, x = 0, y = 15;
-  const reach = lerp(7, 13, d); // sideways m/s a ring may demand of the pilot
+  const reach = lerp(7, 17, d); // sideways m/s a ring may demand of the pilot
   const lim = R => BOUND_X - R * .5;
   const ring = (nx, ny, t = 1, o = {}) => {
     const dt = T.gap * t, R = (o.r || 1) * T.ring;
@@ -73,7 +73,7 @@ export function makeLevel(n, seed, planeSpeed = 1) {
   const hint = (t, at = s) => L.hints.push({ s: at, t });
   const sgn = () => r() < .5 ? -1 : 1;
   // Clearance between the ideal line and a hazard: generous early, tight later.
-  const clear = () => lerp(10, 6, d) + r() * 3;
+  const clear = () => lerp(10, 3.5, d) + r() * 3;
   // Drop hazards beside the straight path that connects the two latest rings.
   const flank = (kind, half, t = .5, side = sgn()) => {
     const b = L.rings[L.rings.length - 1], a = L.rings[L.rings.length - 2] || { s: RUNWAY_END, x: 0, y: 15 };
@@ -112,8 +112,8 @@ export function makeLevel(n, seed, planeSpeed = 1) {
       for (let i = 0; i < k; i++, side = -side) {
         ring(side * lerp(7, 13, d), 11 + r() * 5, .95, { fixed: 1 });
         const g = L.rings[L.rings.length - 1];
-        ob('pylon', g.s, g.x - side * (g.r + lerp(6, 4.5, d)), 0);
-        if (d > .35) ob('pylon', g.s, g.x + side * (g.r + lerp(8, 5, d)), 0);
+        ob('pylon', g.s, g.x - side * (g.r + lerp(6, 3, d)), 0);
+        if (d > .35) ob('pylon', g.s, g.x + side * (g.r + lerp(8, 3.5, d)), 0);
       }
     },
     balloons() {
@@ -191,7 +191,7 @@ export function makeLevel(n, seed, planeSpeed = 1) {
     s += speed * lerp(.5, .1, d);
   }
   L.length = s + speed * 1.6;
-  if (n === 1) L.hints.push({ s: RUNWAY_END - 60, t: 'TO TURN: BANK, THEN LIFT THE NOSE' }, { s: RUNWAY_END + 330, t: 'Q / E: RUDDER FOR FINE AIM' });
+  if (n === 1) L.hints.push({ s: RUNWAY_END - 60, t: 'W / S: PITCH    A / D: TURN' }, { s: RUNWAY_END + 330, t: 'HOLD Q OR E TO ROLL' });
   L.hints.sort((a, b) => a.s - b.s);
   L.obs.sort((a, b) => a.s - b.s);
 

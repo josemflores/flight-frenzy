@@ -9,23 +9,23 @@ import { keyboardPilot } from './pilot.mjs';
 
 function fly(n, seed, plane) {
   const L = makeLevel(n, seed, plane.spd), hits = {}, r = rng(seed), pilot = keyboardPilot({ sloppy: 3, rnd: r });
-  let crashes = 0, resets = 0;
-  const f = new Flight(L, { ...plane, hull: 99 }, (e, a) => { if (e === 'crash') { crashes++; hits[a.k] = (hits[a.k] || 0) + 1; } if (e === 'reset') resets++; }, {});
+  let crashes = 0, resets = 0, scrapes = 0;
+  const f = new Flight(L, { ...plane, hull: 99 }, (e, a) => { if (e === 'crash') { crashes++; hits[a.k] = (hits[a.k] || 0) + 1; } if (e === 'reset') resets++; if (e === 'scrape') scrapes++; }, {});
   while (f.phase !== 'done' && f.t < 300) {
     f.step(1 / 100, pilot(f));
     if (![f.x, f.y, f.s, f.v, f.w, f.score, ...f.B, ...f.d].every(Number.isFinite)) throw Error(`NaN on level ${n} seed ${seed}`);
   }
   if (f.phase !== 'done') throw Error(`level ${n} seed ${seed} never finished`);
-  return { t: f.t, rings: L.rings.length, hit: f.st.hit, crashes, resets, hits, score: f.score, gold: medals(L)[2], obs: L.obs.length };
+  return { t: f.t, rings: L.rings.length, hit: f.st.hit, crashes, resets, scrapes, hits, score: f.score, gold: medals(L)[2], obs: L.obs.length };
 }
 
 const LEVELS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50], SEEDS = 40;
 function level(n) {
-  const a = { t: 0, rings: 0, hit: 0, crashes: 0, resets: 0, r: 0, obs: 0 }, hits = {}, plane = PLANES[Math.min(4, Math.floor(n / 6))];
+  const a = { t: 0, rings: 0, hit: 0, crashes: 0, resets: 0, scrapes: 0, r: 0, obs: 0 }, hits = {}, plane = PLANES[Math.min(4, Math.floor(n / 6))];
   for (let i = 0; i < SEEDS; i++) {
     const r = fly(n, 1000 + i * 97, plane);
     for (const k in r.hits) hits[k] = (hits[k] || 0) + r.hits[k];
-    a.t += r.t; a.rings += r.rings; a.hit += r.hit / r.rings; a.crashes += r.crashes; a.resets += r.resets; a.r += r.score / r.gold; a.obs += r.obs;
+    a.t += r.t; a.rings += r.rings; a.hit += r.hit / r.rings; a.crashes += r.crashes; a.resets += r.resets; a.scrapes += r.scrapes; a.r += r.score / r.gold; a.obs += r.obs;
   }
   for (const k in a) a[k] /= SEEDS;
   return { n, speed: tuning(n).speed * plane.spd, hits, ...a };
@@ -43,10 +43,10 @@ if (!isMainThread) {
 
   let fail = 0;
   const bad = m => { fail++; console.log('  ^ ' + m); };
-  console.log('lvl  speed  secs  rings  hit%  obst  crashes  score/gold  hit what');
+  console.log('lvl  speed  secs  rings  hit%  obst  scrapes  crashes  score/gold  hit what');
   for (const n of LEVELS) {
     const a = rows.get(n), c = (v, w, d = 0) => v.toFixed(d).padStart(w);
-    console.log(`${c(n, 3)}  ${c(a.speed, 5)}  ${c(a.t, 4)}  ${c(a.rings, 5)}  ${c(a.hit * 100, 4)}  ${c(a.obs, 4)}  ${c(a.crashes, 7, 2)}  ${a.r.toFixed(2).padStart(10)}  ${JSON.stringify(a.hits).replace(/["{}]/g, '')}`);
+    console.log(`${c(n, 3)}  ${c(a.speed, 5)}  ${c(a.t, 4)}  ${c(a.rings, 5)}  ${c(a.hit * 100, 4)}  ${c(a.obs, 4)}  ${c(a.scrapes, 7, 2)}  ${c(a.crashes, 7, 2)}  ${a.r.toFixed(2).padStart(10)}  ${JSON.stringify(a.hits).replace(/["{}]/g, '')}`);
     if (a.hit < (n <= 10 ? .93 : .7)) bad('rings are not reachable enough');
     if (a.crashes > (n <= 3 ? .3 : n <= 10 ? 2 : 9)) bad('too brutal');
     if (n === 1 && a.r < .8) bad('gold is out of reach on level 1');

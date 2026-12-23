@@ -19,11 +19,6 @@ function turn(B, i, j, a) {
 export const rollBy = (B, a) => turn(B, 3, 0, a);   // right wing down
 export const pitchBy = (B, a) => turn(B, 6, 3, a);  // nose towards canopy
 export const yawBy = (B, a) => turn(B, 6, 0, a);    // nose towards right wing
-/** Swing the whole aircraft about the vertical, as a banked turn does. */
-export function headingBy(B, a) {
-  const c = Math.cos(a), n = Math.sin(a);
-  for (let i = 0; i < 9; i += 3) { const x = B[i], z = B[i + 2]; B[i] = x * c + z * n; B[i + 2] = z * c - x * n; }
-}
 /** Remove rounding drift: forward is kept, the other two are squared up to it. */
 export function square(B) {
   let l = Math.hypot(B[6], B[7], B[8]) || 1; B[6] /= l; B[7] /= l; B[8] /= l;

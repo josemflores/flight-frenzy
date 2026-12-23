@@ -63,7 +63,7 @@ function takeOff() {
   snd.sfx('whoosh');
 }
 function nextLevel() {
-  const hull = Math.min(plane().hull, F.hull + 1);
+  const hull = Math.min(plane().hull, F.hull + 2);
   load(run.n + 1);
   F = new Flight(L, plane(), onFx, { hull });
   blend = 1; go('fly'); capture(); pops.length = 0; flash = [1, 1, 1, 1];
@@ -108,6 +108,10 @@ function onFx(e, a) {
     case 'miss': snd.sfx('miss'); break;
     case 'rotate': banner = { a: `TAP ${save.flip ? 'DOWN' : 'UP'} TO LIFT OFF`, t: 0, hint: 1 }; break;
     case 'stall': snd.sfx('no'); break;
+    case 'scrape': {
+      const tree = a === 'pine' || a === 'oak', c = a === 'water' ? [0x4c98dc, 0xa8e0f4, 0xffffff] : tree ? [0x2c7838, 0x58b048, 0x98d858] : a === 'ground' ? [0xd0ba80, 0x98d858, 0xffffff] : [0xfcd040, 0xf4f4ec, 0x9098a8];
+      shake = Math.max(shake, .35); burst(18, F.x, F.y - 1, F.s, 11, .6, .6, c, F.v * .7); snd.sfx('scrape'); break;
+    }
     case 'touch': burst(8, F.x, F.y - 1.6, F.s, 6, .5, .5, [0xd0ba80, 0xffffff], F.v * .8); snd.sfx('move'); break;
     case 'reset': flash = [1, 1, 1, 1]; resetEye(); banner = { a: 'BACK ON COURSE', t: 0, hint: 1 }; break;
     case 'zone': if (a) snd.sfx('zone'); break;
@@ -306,9 +310,9 @@ function popups(dt) {
   }
 }
 const keyRows = () => [
-  ['ARROWS / WASD', `${save.flip ? 'DOWN' : 'UP'} LIFTS THE NOSE, SIDES ROLL`],
-  ['TO TURN', 'BANK, THEN LIFT THE NOSE'],
-  ['Q  E', 'RUDDER: FINE AIM, KNIFE EDGE'],
+  ['W / S', `PITCH: NOSE ${save.flip ? 'DOWN / UP' : 'UP / DOWN'}  (OR UP, DOWN)`],
+  ['A / D', 'YAW: TURN LEFT / RIGHT  (OR ARROWS)'],
+  ['Q / E', 'ROLL: HOLD TO GO ALL THE WAY ROUND'],
   ['SHIFT / SPACE', 'BOOST / AIR BRAKE'],
   ['MOUSE', 'LOOK AROUND, WHEEL ZOOMS, C RESETS'],
 ];
@@ -341,22 +345,22 @@ const screens = {
     const { W, H } = R, p = PLANES[shop], own = save.own.includes(shop), wide = wideView(), w = 176, x = wide ? 14 : W / 2 - w / 2;
     if (press.left || press.right) { shop = (shop + (press.right ? 1 : -1) + PLANES.length) % PLANES.length; snd.sfx('move'); snap(.55); }
     text('HANGAR', 14, 12, C.gold, 2); text('$' + num(save.cash), W - 12, 12, C.green, 2, 1);
-    const y = Math.max(36, H - 206);
-    panel(x, y, w, 101);
+    const y = Math.max(32, H - 217);
+    panel(x, y, w, 112);
     text(p.name, x + 9, y + 9, C.white); text((shop + 1) + '/' + PLANES.length, x + w - 9, y + 9, C.dim, 1, 1);
     let l = '', ly = y + 21; // wrap the blurb
     for (const t of p.d.split(' ')) { if (width(l + ' ' + t, 1, 0) > w - 18) { text(l, x + 9, ly, C.cream, 1, 0, 0); ly += 9; l = t; } else l = l ? l + ' ' + t : t; }
     text(l, x + 9, ly, C.cream, 1, 0, 0);
-    [['SPEED', (p.spd - .8) / .56], ['PITCH', (p.pr - 1.1) / 1.6], ['ROLL', (p.rr - 1.4) / 5.2], ['BOOST', p.bst / 2]].forEach(([t, v], i) => { text(t, x + 9, y + 43 + i * 11, C.cream); bar(x + 76, y + 44 + i * 11, w - 86, 4, v, C.orange); });
-    text('HULL', x + 9, y + 87, C.cream); for (let i = 0; i < p.hull; i++) text('[', x + 76 + i * 11, y + 87, C.red);
+    [['SPEED', (p.spd - .8) / .56], ['PITCH', (p.pr - 1.1) / 1.6], ['YAW', (p.yr - .7) / 1], ['ROLL', (p.rr - 1.4) / 5.2], ['BOOST', p.bst / 2]].forEach(([t, v], i) => { text(t, x + 9, y + 43 + i * 11, C.cream); bar(x + 76, y + 44 + i * 11, w - 86, 4, v, C.orange); });
+    text('HULL', x + 9, y + 98, C.cream); for (let i = 0; i < p.hull; i++) text('[', x + 76 + i * 11, y + 98, C.red);
     const can = own || save.cash >= p.$;
-    panel(x, y + 105, w, 3 * 16 + 7);
+    panel(x, y + 116, w, 3 * 16 + 7);
     menu([
       own ? { t: save.plane === shop ? 'FLYING THIS ONE' : 'SELECT', go: () => { save.plane = shop; store(); leaveShop(); } }
         : { t: can ? 'BUY' : 'NEED CASH', v: '$' + num(p.$), go: () => { if (!can) return snd.sfx('no'); save.cash -= p.$; save.own.push(shop); save.plane = shop; store(); snd.sfx('buy'); flash = [1, 1, 1, .8]; } },
       { t: 'NEXT PLANE', v: '^ _', go: () => { shop = (shop + 1) % PLANES.length; snap(.55); } },
       { t: 'BACK', go: leaveShop },
-    ], x, y + 109, w);
+    ], x, y + 120, w);
     if (press.back) leaveShop();
   },
   fly(dt) {

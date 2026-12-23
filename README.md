@@ -4,7 +4,7 @@ A sprite-stacked, 16-bit style stunt flying game for the browser. Fly a tired li
 rings, chain tricks for score, cash in at the hangar, and see how many random courses you survive.
 
 No engine, no image files, no audio files: art, sound and levels are all generated in code.
-The whole game is one HTML file of about 83 KB (36 KB gzipped).
+The whole game is one HTML file of about 84 KB (37 KB gzipped).
 
 ## Play
 
@@ -12,20 +12,24 @@ Open `dist/index.html` in a desktop browser (WebGL 2: any current Chrome, Edge, 
 
 | Key | Does |
 | --- | --- |
-| Up / Down (W / S) | Nose up / nose down. "Up key" in the menu swaps them |
-| Left / Right (A / D) | Roll. To turn, bank and then lift the nose |
-| Q / E | Rudder: fine aim, and holding the nose up in knife edge |
+| W / S (Up / Down) | Pitch: nose up / nose down. "Up key" in the menu swaps them |
+| A / D (Left / Right) | Yaw: turn left / right |
+| Q / E | Roll left / right. Hold to go all the way round |
 | Shift / Space | Boost / air brake |
 | Mouse | Look around. Wheel zooms, C puts the view back behind the plane |
 | P / Esc, M | Pause, mute |
 
 The view drifts back by itself after a moment; hold a mouse button to keep it. "Mouse view" in
-the pause menu makes it stay put. Gamepads work too: left stick flies, right stick looks, LB/RB rudder, RT boost, LT brake.
+the pause menu makes it stay put. Gamepads work too: left stick is pitch and yaw, right stick looks, LB/RB roll, RT boost, LT brake.
 
-**Flying.** There are no trick buttons. The plane has lift, weight and stall: steep banks and inverted flight drop
-the nose, climbing costs speed, and the ground, water, trees and buildings are solid. The game watches the path you
-actually fly and names what it sees: aileron, barrel and multiple rolls, loops, outside and corkscrew loops,
-Immelmann, split-S, knife edge, inverted, low pass, touch and go, near misses.
+**Flying.** Pitch, yaw and roll are separate: each pair of keys turns the plane about one axis and nothing else.
+There are no trick buttons. The game watches the path you actually fly and names what it sees: aileron, barrel
+and multiple rolls, loops, outside and corkscrew loops, Immelmann, split-S, knife edge, inverted, low pass, touch
+and go, near misses.
+
+**Crashing.** Shallow ground and water contact bounces, trees brush past, and a wingtip clip only costs speed.
+A steep dive into the ground or flying squarely into something costs a heart and the chain. Two hearts come back
+after each level.
 
 **Scoring.** Rings and tricks build a chain, `points x multiplier`. The bar under it runs down only while you are not
 doing a trick, and waits while one is in progress. When it runs out the chain is banked. A missed ring does

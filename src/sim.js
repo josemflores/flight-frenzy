@@ -1,16 +1,19 @@
 // Flight model, trick spotting, collisions and scoring. Pure logic: no DOM, no GL, so a bot can
 // fly it in tests. Everything visible or audible goes out through this.fx(event, data).
 //
-// The stick moves control surfaces, nothing more. There are no canned manoeuvres: tricks are
-// recognised afterwards from what the aircraft really did (see `spot`).
+// Pitch, yaw and roll are three separate controls: each key turns the plane about one of its own axes
+// and does nothing else. There are no canned manoeuvres: tricks are recognised afterwards from what the
+// aircraft really did (see `spot`).
 import { clamp, lerp, ground } from './level.js';
-import { basis, rollBy, pitchBy, yawBy, headingBy, square } from './attitude.js';
+import { basis, rollBy, pitchBy, yawBy, square } from './attitude.js';
 
 const TAU = Math.PI * 2;
 const G = 14;                 // gravity, m/s2, a little heavy so energy matters
 const STALL = 19;             // m/s
 const WHEELS = 1.75;          // ground clearance when standing
-const HALF_SPAN = 4.6, HALF_BODY = 1.1, HALF_LEN = 2.6; // slightly forgiving hitbox
+const HALF_SPAN = 4.6, HALF_BODY = 1.1, HALF_LEN = 2.6;
+const CORE = 1.7;             // half width of the part that really hurts to hit; outside it is a wingtip clip
+const STEEP = -.66;           // dive angle (sine) from which the ground is a crash, not a bounce
 export const CHAIN_TIME = 4.5;
 const LOST_X = 90, LOST_Y = 150, LOST_TIME = 7;
 
@@ -29,8 +32,9 @@ export class Flight {
     this.B = basis(0, 0, 0, new Float64Array(9));
     this.d = [0, 0, 1];                         // direction of travel; chases the nose
     this.v = takeoff ? 0 : level.speed; this.w = 0; // airspeed, extra sink
-    this.cx = this.cy = this.cr = 0;            // surface deflection: aileron, elevator, rudder
-    this.P = this.Q = 0;                        // current roll and pitch rate
+    this.cp = this.cy = this.cr = 0;            // control deflection: pitch, yaw, roll
+    this.P = this.Q = this.Y = 0;               // current roll, pitch and yaw rate
+    this.skim = 0; this.bumpT = 0;              // bouncing off the ground; time since the last scrape
     this.grounded = takeoff; this.gt = 0; this.rolling = takeoff;
     this.rec = 0; this.lost = 0; this.stall = false;
     this.boost = .35; this.boosting = false;
@@ -84,7 +88,8 @@ export class Flight {
 
     // Keys are on/off, control surfaces are not: a tap is a nudge, holding builds to full deflection.
     const ease = (c, q) => { const w = live ? clamp(inp[q] || 0, -1, 1) : 0; return c + (w - c) * (1 - Math.exp(-dt * (Math.abs(w) > Math.abs(c) || w * c < 0 ? 6 : 13))); };
-    this.cx = ease(this.cx, 'x'); this.cy = ease(this.cy, 'y'); this.cr = ease(this.cr, 'yaw');
+    this.cp = ease(this.cp, 'pitch'); this.cy = ease(this.cy, 'yaw'); this.cr = ease(this.cr, 'roll');
+    this.bumpT -= dt;
 
     this.boosting = live && inp.boost && this.boost > 0;
     if (this.boosting) { this.boost = Math.max(0, this.boost - dt * .3); if (!this.boost) this.fx('boostOut'); }
@@ -92,7 +97,7 @@ export class Flight {
 
     if (this.rec > 0 || this.phase === 'done') this.autopilot(dt);
     else if (this.grounded) this.taxi(dt);
-    else this.fly(dt, inp);
+    else this.fly(dt);
 
     if (this.phase === 'fly') {
       if (!this.grounded && this.rec <= 0) this.touch();
@@ -109,29 +114,30 @@ export class Flight {
     if (this.phase === 'fly' && this.s > L.length) { this.endHold(); this.bank(); this.phase = 'done'; this.fx('finish'); }
   }
 
-  /** Airborne: surfaces turn the nose, the wing drags the flight path after it, gravity does the rest. */
-  fly(dt, inp) {
+  /** Airborne: each control turns the nose about its own axis, and the flight path follows the nose. */
+  fly(dt) {
     const { B, d, p, L } = this, V = L.speed, h = this.level, cb = this.cosBank, sb = this.sinBank;
-    const bite = clamp(this.v / (V * .72), .12, 1.1);      // slow air = mushy controls
+    const bite = clamp(this.v / (V * .72), .3, 1.1);        // slow air = softer controls
     const fast = Math.pow(V / 50, .4);                      // later levels fly faster, keep loops loop-sized
     const stall = this.v < STALL;
     if (stall && !this.stall) this.fx('stall');
     this.stall = stall;
 
-    let P = this.cx * p.rr * Math.min(1, bite * 1.1);
-    let Q = this.cy * p.pr * bite * fast * (this.cy < 0 ? .78 : 1) * (this.braking ? 1.15 : 1);
-    let Y = this.cr * .8 * Math.min(1, bite + .15);
+    let P = this.cr * p.rr * Math.min(1, bite * 1.1);
+    let Q = this.cp * p.pr * bite * fast * (this.cp < 0 ? .85 : 1) * (this.braking ? 1.15 : 1);
+    let Y = this.cy * p.yr * bite * fast;
     const pull = Q;
-    if (Math.abs(this.cx) < .08 && cb > .8) P -= sb * p.stab;                          // dihedral, trainer only really
-    if (Math.abs(this.cy) < .08 && cb > .7 && Math.abs(B[7]) < .25) Q -= B[7] * .8;    // trimmed for level flight
-    // Without lift holding it up the nose falls: bank steeply or fly inverted and you must fly it.
-    const drop = (G / Math.max(this.v, 15)) * (.45 * (1 - cb) * h + (stall ? 2.2 : 0));
+    // Hands off and nearly level, it settles. Past that it stays exactly where you put it.
+    if (Math.abs(this.cr) < .08 && cb > .6) P -= sb * p.stab;
+    if (Math.abs(this.cp) < .08 && cb > .6 && Math.abs(B[7]) < .3) Q -= B[7] * .8;
+    // Gravity only nags a little when the wings are not holding you up; a stall drops the nose for real.
+    const drop = (G / Math.max(this.v, 15)) * (.1 * (1 - cb) * h + (stall ? 1.5 : 0));
     Q -= drop * B[4]; Y -= drop * B[1];
 
     rollBy(B, P * dt); pitchBy(B, Q * dt); yawBy(B, Y * dt);
-    headingBy(B, G / Math.max(this.v, 15) * 1.7 * sb * cb * h * dt); // a banked wing turns by itself, gently
+    if (this.skim > 0) { this.skim -= dt; if (B[7] < .16) B[7] += (.16 - B[7]) * (1 - Math.exp(-dt * 10)); }
     square(B);
-    this.P = P; this.Q = Q; this.pull = pull;
+    this.P = P; this.Q = Q; this.Y = Y; this.pull = pull;
 
     const grip = 1 - Math.exp(-dt * (stall ? 1.6 : 7));
     for (let i = 0; i < 3; i++) d[i] += (B[6 + i] - d[i]) * grip;
@@ -140,7 +146,7 @@ export class Flight {
     const tv = V * (this.boosting ? 1.45 : this.braking ? .55 : 1);
     this.v += ((tv - this.v) * (this.boosting || this.braking ? .85 : .6) - G * d[1] - Math.abs(pull) * this.v * .045) * dt;
     this.v = clamp(this.v, 9, V * 2);
-    const sink = -4.5 * h * (1 - cb) - (stall ? 9 : 0);
+    const sink = -h * (1 - cb) - (stall ? 6 : 0);
     this.w += (sink - this.w) * (1 - Math.exp(-dt * 3));
     this.move(dt);
   }
@@ -152,30 +158,39 @@ export class Flight {
     this.gt += dt;
     if (this.rolling) this.v = Math.min(V, this.v + Math.min(17, 5 + this.gt * 9) * dt);
     else this.v += ((this.boosting ? V * 1.3 : V * .9) - this.v) * .4 * dt;
-    let yaw = Math.atan2(B[6], B[8]); yaw = clamp(yaw + (this.cx * .35 + this.cr * .4) * dt, -.6, .6);
+    let yaw = Math.atan2(B[6], B[8]); yaw = clamp(yaw + this.cy * .7 * dt, -.6, .6);
     const rotate = V * .62, ready = this.v > rotate;
     if (ready && this.rolling && !this.told) { this.told = 1; this.fx('rotate'); }
-    basis(yaw, ready ? Math.max(0, this.cy) * .16 : 0, 0, B);
-    d[0] = B[6]; d[1] = 0; d[2] = B[8]; this.w = 0; this.P = this.Q = 0;
+    basis(yaw, ready ? Math.max(0, this.cp) * .16 : 0, 0, B);
+    d[0] = B[6]; d[1] = 0; d[2] = B[8]; this.w = 0; this.P = this.Q = this.Y = 0;
     this.move(dt);
     this.y = this.floor() + WHEELS;
-    if (this.wet()) return this.crash({ k: 'water' });
-    if (ready && this.cy > .4 && this.gt > .25) {
+    if (this.wet()) { this.grounded = false; this.scrape('water'); return; }
+    if (ready && this.cp > .4 && this.gt > .25) {
       this.grounded = false; basis(yaw, .15, 0, B); d[1] = .15; this.y += .1;
       if (this.rolling) this.fx('airborne'); else this.add('touch', 'TOUCH AND GO', TRICK_PTS.touch);
       this.rolling = false;
     }
   }
   wet() { const { L } = this; return Math.abs(this.x - L.riverX(this.s)) < L.riverW(this.s) - 1; }
-  /** Did we meet the ground, and was it a landing? */
+  /** Met the ground: a landing, a bounce, or (only when diving steeply into it) a crash. */
   touch() {
     const { B, d } = this, g = this.floor(), cb = this.cosBank;
     const low = cb > .5 ? WHEELS : 1 + HALF_SPAN * Math.abs(B[1]);
     if (this.y - low > g) return;
-    const vs = d[1] * this.v + this.w;
-    if (cb > .86 && vs > -11 && B[7] > -.24 && B[7] < .5 && g < .6 && !this.wet()) {
+    const wet = this.wet(), k = wet ? 'water' : 'ground';
+    if (cb > .86 && d[1] * this.v + this.w > -11 && B[7] > -.24 && B[7] < .5 && g < .6 && !wet && this.skim <= 0) {
       this.grounded = true; this.gt = 0; this.resetSpotter(); this.fx('touch');
-    } else this.crash({ k: this.wet() ? 'water' : 'ground' });
+    } else if (d[1] < STEEP) this.crash({ k });
+    else { this.y = g + low; this.scrape(k); }
+  }
+  /** A glancing hit: sparks and lost speed, but no damage and the chain lives on. */
+  scrape(k) {
+    const { d } = this;
+    if (k === 'ground' || k === 'water') { this.skim = .45; d[1] = Math.max(d[1], .02); this.w = 0; }
+    if (this.bumpT > 0) return;
+    this.bumpT = .5; this.v *= .88;
+    this.fx('scrape', k);
   }
 
   /** Rights the plane after a hit and flies it away after the finish line. */
@@ -190,7 +205,7 @@ export class Flight {
     for (let i = 0; i < 9; i++) B[i] += (T[i] - B[i]) * k;
     square(B);
     for (let i = 0; i < 3; i++) d[i] += (B[6 + i] - d[i]) * k;
-    this.v += ((done ? 30 : L.speed * .8) - this.v) * (1 - Math.exp(-dt * 2)); this.w = 0; this.P = this.Q = 0;
+    this.v += ((done ? 30 : L.speed * .8) - this.v) * (1 - Math.exp(-dt * 2)); this.w = 0; this.P = this.Q = this.Y = 0;
     this.move(dt);
     const min = this.floor() + 3; if (this.y < min) this.y = min;
     if (this.rec <= 0 && !done) this.resetSpotter();
@@ -353,8 +368,8 @@ export class Flight {
   hazards() {
     const { B, L } = this, DS = { balloon: 4, blimp: 5, barn: 12.5, mill: .8 };
     // Project the oriented wings, body and fuselage on the course axes: knife edge really is narrow.
-    const ext = i => HALF_SPAN * Math.abs(B[i]) + HALF_BODY * Math.abs(B[3 + i]) + HALF_LEN * Math.abs(B[6 + i]);
-    const ex = ext(0), ey = ext(1), es = ext(2);
+    const ext = (i, span) => span * Math.abs(B[i]) + HALF_BODY * Math.abs(B[3 + i]) + HALF_LEN * Math.abs(B[6 + i]);
+    const ex = ext(0, HALF_SPAN), ey = ext(1, HALF_SPAN), es = ext(2, HALF_SPAN), cx = ext(0, CORE), cy = ext(1, CORE);
     for (const o of L.obs) {
       const ds = (DS[o.k] || 1.2) + es;
       if (Math.abs(o.s - this.s) > ds) {
@@ -371,13 +386,16 @@ export class Flight {
       o.in = 1;
       const g = this.gap(o, ex, ey);
       if (g < o.near) o.near = g;
-      if (g <= 0 && !o.hit) { o.hit = 1; if (this.inv <= 0) return this.crash(o); }
+      if (g > 0 || this.inv > 0) continue;
+      if (this.gap(o, cx, cy) <= 0) { if (o.hit < 2) { o.hit = 2; return this.crash(o); } }
+      else if (!o.hit) { o.hit = 1; this.d[0] += this.x < this.ox(o) ? -.1 : .1; this.scrape(o.k); }
     }
     if (Math.abs(this.x) < 30 || this.inv > 0) return;
     const c = Math.floor(this.s / L.CELL);
     for (let i = c - 1; i <= c + 1; i++) for (const o of L.cell(i)) {
       const q = SOLID[o.m];
-      if (q && this.y - ey < o.y + q[1] * o.k && Math.hypot(this.x - o.x, this.s - o.s) < q[0] * o.k + Math.max(ex, es) * .6) return this.crash({ k: o.m });
+      if (!q || this.y - cy > o.y + q[1] * o.k || Math.hypot(this.x - o.x, this.s - o.s) > q[0] * o.k + 1) continue;
+      if (o.m === 'pine' || o.m === 'oak') this.scrape(o.m); else return this.crash({ k: o.m }); // you brush through trees
     }
   }
   /** Wander off or turn back for too long and you are put back on the course. */
@@ -398,7 +416,7 @@ export class Flight {
     this.inv = 2.8; this.rec = 1.2;
     const lost = Math.round(this.base) * this.mult;
     this.dropChain(); this.resetSpotter(); this.grounded = false; this.rolling = false;
-    this.v *= .6; this.cx = this.cy = this.cr = 0;
+    this.v *= .6; this.cp = this.cy = this.cr = 0; this.skim = 0;
     if (hurt) this.fx('crash', { lost, k: o.k });
     if (this.hull <= 0) { this.phase = 'dead'; this.dt0 = 0; this.vy = Math.max(6, this.d[1] * this.v); this.spin = this.x < 0 ? 7 : -7; }
   }

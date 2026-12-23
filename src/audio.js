@@ -52,6 +52,7 @@ export function sfx(name, a = 0) {
     case 'whoosh': hiss(t, .45, .22, 500, 'bandpass', sfxBus, 2600); break;
     case 'loop': hiss(t, 1.1, .2, 300, 'bandpass', sfxBus, 1800); break;
     case 'crash': hiss(t, .7, .6, 1800, 'lowpass', sfxBus, 120); tone(150, t, .4, .3, 'square', sfxBus, 40); break;
+    case 'scrape': hiss(t, .22, .3, 2400, 'bandpass', sfxBus, 500); break;
     case 'boom': hiss(t, 1.3, .8, 1200, 'lowpass', sfxBus, 50); tone(90, t, .9, .4, 'triangle', sfxBus, 28); break;
     case 'move': tone(660, t, .05, .06); break;
     case 'ok': tone(660, t, .07, .08); tone(990, t + .06, .12, .08); break;

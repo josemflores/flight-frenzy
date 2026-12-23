@@ -1,6 +1,7 @@
 // Every device writes into the same `inp` object; the game never asks where a value came from.
-// Mobile later: add a touch source that sets the same fields (stick -> x/y, buttons -> the rest).
-export const inp = { x: 0, y: 0, yaw: 0, boost: false, brake: false }; // aileron, elevator, rudder, throttle
+// Mobile later: add a touch source that sets the same fields (stick -> pitch/yaw, buttons -> the rest).
+// One pair of keys per axis. + is nose up, nose right, right wing down.
+export const inp = { pitch: 0, yaw: 0, roll: 0, boost: false, brake: false };
 /** One-frame menu presses. */
 export const press = { up: 0, down: 0, left: 0, right: 0, ok: 0, back: 0, pause: 0, mute: 0, click: 0, view: 0, unlock: 0 };
 export const mouse = { x: -1, y: -1, moved: 0, cx: 0, cy: 0 };
@@ -50,12 +51,12 @@ export function release() { if (document.pointerLockElement) { letGo = true; doc
 
 const k = (a, b) => (down.has(a) || down.has(b) ? 1 : 0);
 export function pollInput(flipY) {
-  inp.x = k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA');
-  inp.y = k('ArrowUp', 'KeyW') - k('ArrowDown', 'KeyS');
-  inp.yaw = k('KeyE', 'Period') - k('KeyQ', 'Comma');
+  inp.pitch = k('ArrowUp', 'KeyW') - k('ArrowDown', 'KeyS');
+  inp.yaw = k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA');
+  inp.roll = k('KeyE', 'Period') - k('KeyQ', 'Comma');
   inp.boost = !!k('ShiftLeft', 'ShiftRight');
   inp.brake = !!k('Space', 'Space');
-  if (flipY) inp.y = -inp.y;
+  if (flipY) inp.pitch = -inp.pitch;
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const g of pads) {
     if (!g || !g.connected) continue;
@@ -63,8 +64,8 @@ export function pollInput(flipY) {
     const n = { up: b(12) || ax(1) < -.5, down: b(13) || ax(1) > .5, left: b(14) || ax(0) < -.5, right: b(15) || ax(0) > .5, ok: b(0), back: b(1), pause: b(9), view: b(11) };
     for (const q in n) { if (n[q] && !pad0[q]) press[q] = 1; }
     pad0 = n;
-    inp.x = inp.x || ax(0); inp.y = inp.y || (flipY ? ax(1) : -ax(1));
-    inp.yaw = inp.yaw || b(5) - b(4); inp.boost = inp.boost || !!b(7); inp.brake = inp.brake || !!b(6);
+    inp.yaw = inp.yaw || ax(0); inp.pitch = inp.pitch || (flipY ? ax(1) : -ax(1));
+    inp.roll = inp.roll || b(5) - b(4); inp.boost = inp.boost || !!b(7); inp.brake = inp.brake || !!b(6);
     look.dx += ax(2) * 16; look.dy += ax(3) * 12;
     break;
   }
