@@ -4,7 +4,7 @@ A sprite-stacked, 16-bit style stunt flying game for the browser. Fly a tired li
 rings, chain tricks for score, cash in at the hangar, and see how many random courses you survive.
 
 No engine, no image files, no audio files: art, sound and levels are all generated in code.
-The whole game is one HTML file of about 75 KB (33 KB gzipped).
+The whole game is one HTML file of about 83 KB (36 KB gzipped).
 
 ## Play
 
@@ -12,17 +12,24 @@ Open `dist/index.html` in a desktop browser (WebGL 2: any current Chrome, Edge, 
 
 | Key | Does |
 | --- | --- |
-| Arrows / WASD | Steer |
-| Q / E | Tap: barrel roll. Hold: knife edge (narrow enough for tight gates) |
-| Space | Loop. With down held: outside loop |
-| F (hold) | Fly inverted |
-| Shift | Boost |
+| Up / Down (W / S) | Nose up / nose down. "Up key" in the menu swaps them |
+| Left / Right (A / D) | Roll. To turn, bank and then lift the nose |
+| Q / E | Rudder: fine aim, and holding the nose up in knife edge |
+| Shift / Space | Boost / air brake |
+| Mouse | Look around. Wheel zooms, C puts the view back behind the plane |
 | P / Esc, M | Pause, mute |
 
-Gamepads work too: stick, A loop, X inverted, LB/RB roll, RT boost.
+The view drifts back by itself after a moment; hold a mouse button to keep it. "Mouse view" in
+the pause menu makes it stay put. Gamepads work too: left stick flies, right stick looks, LB/RB rudder, RT boost, LT brake.
 
-**Scoring.** Rings and tricks build a chain, `points x multiplier`. It banks when you pause or miss a ring,
-and it is lost if you crash. Speed raises trick value, repeats lower it, and variety grows the multiplier.
+**Flying.** There are no trick buttons. The plane has lift, weight and stall: steep banks and inverted flight drop
+the nose, climbing costs speed, and the ground, water, trees and buildings are solid. The game watches the path you
+actually fly and names what it sees: aileron, barrel and multiple rolls, loops, outside and corkscrew loops,
+Immelmann, split-S, knife edge, inverted, low pass, touch and go, near misses.
+
+**Scoring.** Rings and tricks build a chain, `points x multiplier`. The bar under it runs down only while you are not
+doing a trick, and waits while one is in progress. When it runs out the chain is banked. A missed ring does
+not end it; a crash loses it. Speed raises trick value, repeats lower it, and variety grows the multiplier.
 Green rings refill boost, blue rings sit in narrow gates, pink rings move.
 
 ## Develop
@@ -30,7 +37,7 @@ Green rings refill boost, blue rings sit in narrow gates, pink rings move.
 ```bash
 npm install
 npm run dev     # http://localhost:8000, plain ES modules, no build step needed
-npm test        # trick checks, then a bot flies 480 random courses
+npm test        # hand-flown trick checks, then a keyboard-only pilot flies 480 random courses
 npm run build   # writes dist/index.html (generated: do not edit by hand)
 ```
 
@@ -42,7 +49,8 @@ Open the page with `#dev` on the URL to get a `dev` object in the console (`dev.
 | `src/models.js` | Palette and every model |
 | `src/render.js` | WebGL 2 renderer: instanced stacks, ground, sky, outline + dither pass, UI quads |
 | `src/level.js` | Course generator and the difficulty curve (`tuning`) |
-| `src/sim.js` | Flight, tricks, scoring, collisions. No DOM or GL |
+| `src/sim.js` | Flight model, trick spotting, scoring, collisions. No DOM or GL |
+| `src/attitude.js` | Rotation maths shared by the simulation and the renderer |
 | `src/planes.js` | Plane stats and prices |
 | `src/main.js` | Game states, cameras, menus, HUD |
 | `src/input.js` | Keyboard, mouse and gamepad all write to one `inp` object |

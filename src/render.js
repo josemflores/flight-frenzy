@@ -5,16 +5,7 @@ import { ATLAS_W, bake } from './voxel.js';
 import { buildModels, PAL } from './models.js';
 import { GLYPHS } from './font.js';
 import { rng } from './level.js';
-
-/** Orthonormal right/up/forward basis. Positive roll drops the right wing. */
-export function basis(yaw, pitch, roll, o) {
-  const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch), sr = Math.sin(roll), cr = Math.cos(roll);
-  const ux = -sy * sp, uy = cp, uz = -cy * sp;
-  o[0] = cy * cr - ux * sr; o[1] = -uy * sr; o[2] = -sy * cr - uz * sr;
-  o[3] = ux * cr + cy * sr; o[4] = uy * cr; o[5] = uz * cr - sy * sr;
-  o[6] = sy * cp; o[7] = sp; o[8] = cy * cp;
-  return o;
-}
+import { basis } from './attitude.js';
 
 const HEAD = `#version 300 es
 precision highp float;precision highp int;
@@ -108,7 +99,8 @@ void main(){vec3 d=uF+uR*(v.x/uProj.x)+uU*(v.y/uProj.y);
 
   dots: [HEAD + PROJECT + `
 layout(location=0)in vec4 a;layout(location=1)in vec4 c;out vec4 vC;
-void main(){vC=c;gl_Position=project(a.xyz);gl_PointSize=clamp(a.w*uProj.y*uT/gl_Position.w,1.,40.);}`, HEAD + `
+void main(){vC=c;gl_Position=project(a.xyz);gl_PointSize=clamp(a.w*uProj.y*uT/gl_Position.w,1.,18.);
+ if(gl_Position.w<9.)gl_Position=vec4(2.,2.,2.,1.);} // nothing right in front of the lens`, HEAD + `
 in vec4 vC;out vec4 o;
 void main(){vec2 p=gl_PointCoord-.5;if(dot(p,p)>.25)discard;
  ivec2 q=ivec2(gl_FragCoord.xy);int b=((q.x^q.y)&1)*2+(q.y&1);if((float(b)+.5)/4.>vC.a)discard;
@@ -218,8 +210,8 @@ export class Renderer {
     for (let i = 2; i < 6; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
 
     // ground grid: columns bunch up near the course, rows near the camera
-    const xs = [], zs = []; let x = -420, z = -36;
-    while (x < 420) { xs.push(x); x += Math.abs(x) < 50 ? 50 : Math.abs(x) < 180 ? 12 : 40; } xs.push(420);
+    const xs = [], zs = []; let x = -716, z = -36; // far enough sideways that you can look (and fly) in any direction
+    while (x < 716) { xs.push(x); const a = Math.abs(x + 1); x += a < 50 ? 50 : a < 182 ? 12 : a < 260 ? 26 : 57; } xs.push(716);
     while (z < 680) { zs.push(z); z += 12; } zs.push(z);
     const gv = new Float32Array(xs.length * zs.length * 2), gi = [];
     zs.forEach((z, j) => xs.forEach((x, i) => {
@@ -247,7 +239,7 @@ export class Renderer {
     // Instance buckets: one per (model, stack axis), plus a mirror set for ground shadows.
     this.bk = Array.from({ length: this.models.length * 6 }, () => ({ a: null, n: 0 }));
     this.cam = { x: 0, y: 0, s: 0, R: new Float32Array(9), fx: 1, fy: 1 };
-    this.W = this.H = 0; this.stats = { draws: 0, inst: 0 };
+    this.shadowY = 0; this.W = this.H = 0; this.stats = { draws: 0, inst: 0 };
   }
 
   resize(W, H) {
@@ -267,6 +259,14 @@ export class Renderer {
     c.fy = zoom; c.fx = zoom * this.H / this.W; c.k = 1 / c.fx;
     for (const b of this.bk) b.n = 0;
     this.un = 0;
+  }
+
+  /** World point -> [screen x, screen y, depth], through the same bend the shaders use. */
+  project(x, y, s, E, o) {
+    const c = this.cam, R = c.R, z = s - c.s, q = z > 0 ? z * z : 0, dx = x - c.x + E.bx * q, dy = y - c.y + E.by * q;
+    const w = dx * R[6] + dy * R[7] + z * R[8], a = Math.max(.1, Math.abs(w));
+    o[0] = this.W / 2 * (1 + (dx * R[0] + dy * R[1] + z * R[2]) * c.fx / a); o[1] = this.H / 2 * (1 - (dx * R[3] + dy * R[4] + z * R[5]) * c.fy / a); o[2] = w;
+    return o;
   }
 
   _slot(i) {
@@ -297,7 +297,7 @@ export class Renderer {
       const b0 = Math.abs(B[1]), b1 = Math.abs(B[4]), b2 = Math.abs(B[7]);
       q = this._slot(m * 6 + 3 + (b1 >= b0 && b1 >= b2 ? 1 : b0 >= b2 ? 0 : 2)); a = q.a; o = q.n++ * 16;
       a[o] = B[0] * k; a[o + 1] = 0; a[o + 2] = B[2] * k; a[o + 3] = dx;
-      a[o + 4] = B[3] * k; a[o + 5] = 0; a[o + 6] = B[5] * k; a[o + 7] = .12 - c.y;
+      a[o + 4] = B[3] * k; a[o + 5] = 0; a[o + 6] = B[5] * k; a[o + 7] = .12 + this.shadowY - c.y;
       a[o + 8] = B[6] * k; a[o + 9] = 0; a[o + 10] = B[8] * k; a[o + 11] = dz;
     }
   }
@@ -341,7 +341,7 @@ export class Renderer {
 
     gl.useProgram(P.land.p); this._env(P.land.u, E);
     gl.uniform3f(P.land.u.uCam, c.x, c.y, c.s); gl.uniform4f(P.land.u.uRiver, L.ra, L.rb, L.seed % 97, 0);
-    gl.uniform3fv(P.land.u.uGround, E.ground); gl.uniform1f(P.land.u.uSnap, (Math.floor(c.s / 12) - (E.wide ? 24 : 0)) * 12);
+    gl.uniform3fv(P.land.u.uGround, E.ground); gl.uniform1f(P.land.u.uSnap, (Math.floor(c.s / 12) - Math.round(E.back / 12)) * 12);
     gl.bindVertexArray(this.vaoG); gl.drawElements(gl.TRIANGLES, this.gn, gl.UNSIGNED_SHORT, 0);
 
     gl.useProgram(P.stack.p); gl.uniform1f(P.stack.u.uShadow, 1);

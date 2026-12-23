@@ -28,9 +28,9 @@ export function tuning(n) {
   const d = 1 - Math.exp(-(n - 1) / 9);
   return {
     d,
-    speed: 50 + 30 * d + Math.min(n - 1, 80) * .3, // m/s for the starter plane
-    gap: lerp(2.15, 1.3, d),   // seconds between rings
-    ring: lerp(7.4, 4.7, d),   // ring radius in metres
+    speed: 46 + 30 * d + Math.min(n - 1, 80) * .22, // m/s for the starter plane
+    gap: lerp(3, 2.05, d),     // seconds between rings
+    ring: lerp(9, 6, d),       // ring radius in metres
     chunks: Math.min(12, 5 + Math.floor(n * .45)),
   };
 }
@@ -52,7 +52,7 @@ export function makeLevel(n, seed, planeSpeed = 1) {
 
   // ---- course cursor: rings are laid down in seconds of flight, then converted to metres
   let s = RUNWAY_END, x = 0, y = 15;
-  const reach = 27 * lerp(.42, .66, d); // lateral m/s a ring may demand; every plane can do 27+
+  const reach = lerp(7, 13, d); // sideways m/s a ring may demand of the pilot
   const lim = R => BOUND_X - R * .5;
   const ring = (nx, ny, t = 1, o = {}) => {
     const dt = T.gap * t, R = (o.r || 1) * T.ring;
@@ -73,7 +73,7 @@ export function makeLevel(n, seed, planeSpeed = 1) {
   const hint = (t, at = s) => L.hints.push({ s: at, t });
   const sgn = () => r() < .5 ? -1 : 1;
   // Clearance between the ideal line and a hazard: generous early, tight later.
-  const clear = () => lerp(9, 4.5, d) + r() * 3;
+  const clear = () => lerp(10, 6, d) + r() * 3;
   // Drop hazards beside the straight path that connects the two latest rings.
   const flank = (kind, half, t = .5, side = sgn()) => {
     const b = L.rings[L.rings.length - 1], a = L.rings[L.rings.length - 2] || { s: RUNWAY_END, x: 0, y: 15 };
@@ -112,8 +112,8 @@ export function makeLevel(n, seed, planeSpeed = 1) {
       for (let i = 0; i < k; i++, side = -side) {
         ring(side * lerp(7, 13, d), 11 + r() * 5, .95, { fixed: 1 });
         const g = L.rings[L.rings.length - 1];
-        ob('pylon', g.s, g.x - side * (g.r + lerp(5, 3, d)), 0);
-        if (d > .35) ob('pylon', g.s, g.x + side * (g.r + lerp(7, 3.5, d)), 0);
+        ob('pylon', g.s, g.x - side * (g.r + lerp(6, 4.5, d)), 0);
+        if (d > .35) ob('pylon', g.s, g.x + side * (g.r + lerp(8, 5, d)), 0);
       }
     },
     balloons() {
@@ -126,7 +126,7 @@ export function makeLevel(n, seed, planeSpeed = 1) {
     },
     stunt() {
       hint('STUNT ZONE - TRICKS PAY DOUBLE!');
-      const len = speed * lerp(4.4, 3.4, d);
+      const len = speed * lerp(10, 8, d);
       L.zones.push({ a: s + speed * .5, b: s + len });
       s += len; y = 16;
       ring(x, 16, .7, { k: 3, fixed: 1 });
@@ -134,15 +134,15 @@ export function makeLevel(n, seed, planeSpeed = 1) {
     barn() {
       let bx = clamp(x + (r() - .5) * 20, -16, 16);
       const os = s + speed * T.gap * 1.7;
-      if (Math.abs(L.riverX(os) - bx) < 30) bx = L.riverX(os) > bx ? -16 : 16; // no barns in the river
+      if (Math.abs(L.riverX(os) - bx) < 36) bx = L.riverX(os) > bx ? -16 : 16; // no barns in the river
       hint('THROUGH THE BARN!');
-      ring(bx, 8, 1.7, { fixed: 1, r: .85, k: 3 });
+      ring(bx, 8, 1.7, { fixed: 1, r: 7 / T.ring, k: 3 });
       ob('barn', s, x, 0);
       ring(x, 17, 1.2, { fixed: 1 });
     },
     knife() {
-      const k = 1 + (d > .4) + (d > .75), gap = lerp(5.4, 3.5, smooth(3, 9, n));
-      hint(gap > 4.6 ? 'NARROW GATE' : 'HOLD Q OR E: KNIFE EDGE!');
+      const k = 1 + (d > .4) + (d > .75), gap = lerp(6.4, 4.4, smooth(3, 14, n));
+      hint(gap > 5.4 ? 'NARROW GATE' : 'TIGHT GATE - GO THROUGH ON YOUR SIDE!');
       for (let i = 0; i < k; i++) {
         const g = ring(x + (r() - .5) * 16, 13 + r() * 4, i ? 1.3 : 1.7, { fixed: 1, k: 1, r: .8 });
         ob('pylon', g.s, g.x - gap - 1.6, 0, { gate: 1 }); ob('pylon', g.s, g.x + gap + 1.6, 0, { gate: 1 });
@@ -191,6 +191,8 @@ export function makeLevel(n, seed, planeSpeed = 1) {
     s += speed * lerp(.5, .1, d);
   }
   L.length = s + speed * 1.6;
+  if (n === 1) L.hints.push({ s: RUNWAY_END - 60, t: 'TO TURN: BANK, THEN LIFT THE NOSE' }, { s: RUNWAY_END + 330, t: 'Q / E: RUDDER FOR FINE AIM' });
+  L.hints.sort((a, b) => a.s - b.s);
   L.obs.sort((a, b) => a.s - b.s);
 
   // ---- scenery is generated lazily, one 40 m strip at a time, so levels start instantly

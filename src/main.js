@@ -1,10 +1,11 @@
 // Boot, game states, camera and scene assembly.
-import { Renderer, basis } from './render.js';
+import { Renderer } from './render.js';
+import { basis } from './attitude.js';
 import { M, LOGO } from './models.js';
 import { makeLevel, clamp, lerp, smooth, RUNWAY_END } from './level.js';
-import { Flight, medals } from './sim.js';
+import { Flight, medals, CHAIN_TIME } from './sim.js';
 import { PLANES } from './planes.js';
-import { initInput, pollInput, endFrame, press, mouse } from './input.js';
+import { initInput, pollInput, endFrame, press, mouse, look, capture, release } from './input.js';
 import { ui, C, text, width, rect, panel, bar, menu, num } from './ui.js';
 import { spawn, burst, stepFx, clearFx } from './fx.js';
 import { save, store } from './save.js';
@@ -50,14 +51,14 @@ function load(n, seed = Math.random() * 1e9 | 0) {
   clearFx();
 }
 function go(m) { mode = m; ui.sel = 0; }
-function toTitle(n = Math.min(run.n, save.max)) { load(n); run.total = run.shown = 0; snap(); go('title'); snd.engine(false); }
+function toTitle(n = Math.min(run.n, save.max)) { release(); load(n); run.total = run.shown = 0; snap(); go('title'); snd.engine(false); }
 /** Glide from wherever the camera is into the next shot. */
 function snap(k = 0) { Object.assign(from, cam); blend = k; }
 
 function takeOff() {
   F = new Flight(L, plane(), onFx, { takeoff: true });
   run.total = run.shown = 0; tips = run.n <= 2 ? 1 : 0;
-  snap(); go('fly'); pops.length = 0;
+  resetEye(); snap(); go('fly'); capture(); pops.length = 0;
   banner = { a: 'LEVEL ' + run.n, b: L.name, t: 0 };
   snd.sfx('whoosh');
 }
@@ -65,13 +66,14 @@ function nextLevel() {
   const hull = Math.min(plane().hull, F.hull + 1);
   load(run.n + 1);
   F = new Flight(L, plane(), onFx, { hull });
-  blend = 1; go('fly'); pops.length = 0; flash = [1, 1, 1, 1];
-  camChase(1, true);
+  blend = 1; go('fly'); capture(); pops.length = 0; flash = [1, 1, 1, 1];
+  resetEye(); camChase(0);
   banner = { a: 'LEVEL ' + run.n, b: L.name, t: 0 };
 }
 function retry() { load(run.n, L.seed); takeOff(); }
 
 function finish() {
+  release();
   const m = medals(L), sc = F.score, k = m.filter(v => sc >= v).length, st = F.st;
   const cash = st.hit * 10 + st.perfect * 5 + st.tricks * 8 + Math.round([0, 100, 250, 600][k] * (1 + (run.n - 1) * .15) / 10) * 10;
   run.total += sc; F.score = 0;
@@ -82,6 +84,7 @@ function finish() {
   snd.sfx('win'); snap(); go('clear'); toast = null; banner = null;
 }
 function gameOver() {
+  release();
   const cash = F.st.hit * 5; run.total += F.score; F.score = 0;
   const rec = run.total > save.best && run.total > 0; if (rec) save.best = run.total;
   save.cash += cash; store();
@@ -103,15 +106,16 @@ function onFx(e, a) {
     case 'trick': if (a.name) { pop(a.name + '!', '+' + num(a.pts), F.zone ? C.green : C.white); snd.sfx('trick'); } break;
     case 'bank': if (a.p >= 500) { toast = { t: '+' + num(a.p), a: 0 }; snd.sfx('bank'); } break;
     case 'miss': snd.sfx('miss'); break;
-    case 'roll': snd.sfx('whoosh'); break;
-    case 'loop': snd.sfx('loop'); break;
+    case 'rotate': banner = { a: `TAP ${save.flip ? 'DOWN' : 'UP'} TO LIFT OFF`, t: 0, hint: 1 }; break;
+    case 'stall': snd.sfx('no'); break;
+    case 'touch': burst(8, F.x, F.y - 1.6, F.s, 6, .5, .5, [0xd0ba80, 0xffffff], F.v * .8); snd.sfx('move'); break;
+    case 'reset': flash = [1, 1, 1, 1]; resetEye(); banner = { a: 'BACK ON COURSE', t: 0, hint: 1 }; break;
     case 'zone': if (a) snd.sfx('zone'); break;
     case 'hint': banner = { a, t: 0, hint: 1 }; break;
-    case 'scrape': burst(10, F.x, 1, F.s, 9, .5, .6, [0xd0ba80, 0xffffff], F.v * .8); break;
     case 'crash':
       shake = 1; flash = [1, .9, .7, .5]; snd.sfx('crash');
-      burst(46, F.x, F.y, F.s, 22, .9, 1.1, [0xf48028, 0xfcd040, 0xf4f4ec, 0x50566c], F.v * .5);
-      if (a.lost > 400) pop('CHAIN LOST', '-' + num(a.lost), C.red); else pop('CRASH!', '', C.red);
+      burst(46, F.x, F.y, F.s, 22, .9, 1.1, a.k === 'water' ? [0x4c98dc, 0xa8e0f4, 0xffffff] : [0xf48028, 0xfcd040, 0xf4f4ec, 0x50566c], F.v * .5);
+      if (a.lost > 400) pop('CHAIN LOST', '-' + num(a.lost), C.red); else pop(a.k === 'water' ? 'SPLASH!' : 'CRASH!', '', C.red);
       break;
     case 'boom': shake = 1.2; snd.sfx('boom'); burst(80, F.x, 2, F.s, 26, 1.4, 1.8, [0xf48028, 0xfcd040, 0x50566c, 0x22222e], F.v * .4); break;
     case 'finish': finish(); break;
@@ -119,24 +123,46 @@ function onFx(e, a) {
 }
 
 // ---------------------------------------------------------------- cameras
-function camTo(x, y, s, yaw, pitch, roll, zoom, k) {
-  cam.x += (x - cam.x) * k; cam.y += (y - cam.y) * k; cam.s = s;
-  cam.yaw += (yaw - cam.yaw) * k; cam.pitch += (pitch - cam.pitch) * k; cam.roll += (roll - cam.roll) * k; cam.zoom += (zoom - cam.zoom) * k;
+/**
+ * Flying camera. It trails rather than locks: heading, height and position all lag, so the plane
+ * slides around the frame and the pilot does the lining up. The mouse orbits it, the wheel zooms.
+ */
+const eye = { yaw: 0, pitch: 0, roll: 0, zoom: 1.78, dist: 25, push: 0, lx: 0, ly: 0, idle: 9, ex: 0, ey: 0, es: 0 };
+const wrap = a => a - Math.round(a / 6.283185) * 6.283185;
+function resetEye() { Object.assign(eye, { yaw: Math.atan2(F.B[6], F.B[8]), pitch: 0, roll: 0, zoom: 1.78, push: 0, lx: 0, ly: 0, idle: 9, ex: 0, ey: 0, es: 0 }); }
+const EB = new Float64Array(9);
+function camChase(dt) {
+  const { B: P, d } = F, e = eye, k = r => 1 - Math.exp(-dt * r);
+  // Follow the heading, except over the top of a loop, where "behind" would flip end over end.
+  const turn = wrap(Math.atan2(P[6], P[8]) - e.yaw);
+  if (Math.abs(P[7]) < .8 && (P[4] > .2 || Math.abs(turn) < 1.2)) e.yaw += turn * k(1.9);
+  e.pitch += (Math.asin(clamp(d[1], -1, 1)) * .5 - e.pitch) * k(1.7);
+  e.roll += (F.sinBank * .16 - e.roll) * k(2.5);
+  e.zoom += ((F.boosting ? 1.5 : 1.78) - e.zoom) * k(2.5); e.push += ((F.boosting ? 4 : 0) - e.push) * k(2.5);
+  // Position lag: whatever the plane does across the view opens a gap that closes slowly.
+  const hx = Math.sin(e.yaw), hs = Math.cos(e.yaw), vx = d[0] * F.v, vs = d[2] * F.v, along = vx * hx + vs * hs, slip = along - F.v;
+  const c = (v, m) => clamp(v * Math.exp(-dt * 1.9), -m, m);
+  e.ex = c(e.ex - (vx - along * hx + slip * hx * .3) * dt, 13); e.es = c(e.es - (vs - along * hs + slip * hs * .3) * dt, 13);
+  e.ey = c(e.ey - (d[1] * F.v + F.w) * dt, 8);
+  // Mouse look
+  if (blend >= 1 && (look.dx || look.dy)) { e.lx = wrap(e.lx + look.dx * .0042); e.ly = clamp(e.ly + look.dy * .0036, -1.25, 1.3); e.idle = 0; }
+  else if (!look.held) e.idle += dt;
+  if (press.view) e.idle = 99;
+  if (e.idle > (save.free ? 90 : 2.5)) { const q = k(e.idle > 90 ? 9 : 1.6); e.lx -= e.lx * q; e.ly -= e.ly * q; if (Math.abs(e.lx) + Math.abs(e.ly) < .002) { e.lx = e.ly = 0; e.idle = 9; } }
+  e.dist = clamp(e.dist + look.wheel * 2.5, 15, 55);
+
+  const yaw = e.yaw + e.lx, pitch = clamp(e.pitch - e.ly, -1.4, 1.2), D = e.dist + e.push, up = 4 + D * .1;
+  basis(yaw, pitch, 0, EB);
+  cam.x = F.x + e.ex - EB[6] * D + EB[3] * up; cam.s = F.s + e.es - EB[8] * D + EB[5] * up;
+  cam.y = Math.max(F.y + e.ey - EB[7] * D + EB[4] * up, F.floor(cam.x, cam.s) + 1.6);
+  cam.yaw = yaw + L.curve(F.s) / L.bend * .05 * Math.cos(yaw); cam.pitch = pitch - .1; cam.roll = e.roll; cam.zoom = e.zoom;
+  // The leash: free to wander about the frame, never out of it.
+  basis(cam.yaw, cam.pitch, 0, EB);
+  const px = F.x - cam.x, py = F.y - cam.y, ps = F.s - cam.s, z = Math.max(1, px * EB[6] + py * EB[7] + ps * EB[8]);
+  const ax = Math.atan((px * EB[0] + py * EB[1] + ps * EB[2]) / z), ay = Math.atan((px * EB[3] + py * EB[4] + ps * EB[5]) / z);
+  const mx = Math.atan(R.W / R.H / e.zoom) * .6, my = Math.atan(1 / e.zoom) * .62;
+  cam.yaw += ax - clamp(ax, -mx, mx); cam.pitch += ay - clamp(ay, -my * .62, my); // tighter below, where the score sits
 }
-function camChase(dt, cut) {
-  const k = cut ? 1 : 1 - Math.exp(-dt * 7), slow = cut ? 1 : 1 - Math.exp(-dt * 2.5);
-  const by = F.loop ? lerp(F.loop.y, F.y, .55) : F.y;
-  const tx = F.x * .84, ty = Math.max(by * .88 + 9, 7);
-  chase.d += ((F.boosting ? 28 : 24.5) - chase.d) * slow;
-  const turn = L.curve(F.cs) / L.bend;
-  const p = chase;
-  p.x += (tx - p.x) * k; p.y += (ty - p.y) * (F.loop ? slow : k); p.s = F.cs - p.d;
-  p.yaw = (F.x - p.x) * .02 + turn * .1; p.pitch += (Math.atan2(F.y + 1.5 - p.y, p.d) * .55 - .02 - p.pitch) * k;
-  p.roll += (clamp(F.vx / F.p.hnd, -1, 1) * .13 + turn * .05 - p.roll) * k;
-  p.zoom += ((F.boosting ? 1.5 : 1.78) - p.zoom) * slow;
-  Object.assign(cam, p);
-}
-const chase = { x: 0, y: 7, s: 0, yaw: 0, pitch: 0, roll: 0, zoom: 1.78, d: 24.5 };
 /** Orbit a point; `side` slides the subject across the screen to make room for menus. */
 function camOrbit(tx, ty, ts, a, dist, h, side, zoom = 1.8) {
   const c = Math.cos(a), n = Math.sin(a), x = tx + n * dist, s = ts + c * dist, y = ty + h;
@@ -169,12 +195,12 @@ function drawPlane(p, x, y, s, B, w, thr, wheels, shadow = 1) {
   }
 }
 function yawBasis(c, n) { YB[0] = c; YB[2] = -n; YB[6] = n; YB[8] = c; return YB; }
-function props(wide) {
-  const i0 = Math.floor((cam.s - (wide ? 300 : 30)) / L.CELL), i1 = Math.floor((cam.s + (wide ? 300 : 620)) / L.CELL);
+function props(back) {
+  const i0 = Math.floor((cam.s - Math.max(30, back - 20)) / L.CELL), i1 = Math.floor((cam.s + 630 - back) / L.CELL);
   for (let i = i0; i <= i1; i++) for (const o of L.cell(i)) R.put(M[o.m], o.x, o.y, o.s, yawBasis(o.c, o.n), o.k, o.t[0], o.t[1], o.t[2], o.y > 40 ? 4 : 0, o.lo);
 }
 function course(dt) {
-  const far = cam.s + 620, near = cam.s - 20;
+  const far = cam.s + 620, near = cam.s - 620;
   R.put(M.arch, 0, 0, RUNWAY_END - 20, yawBasis(1, 0), 1.35, .3, .6, .95, .5, 1);
   R.put(M.arch, 0, 0, L.length, YB, 1.35, .95, .3, .3, .5, 1);
   for (let i = 0; i < L.rings.length; i++) {
@@ -193,7 +219,7 @@ function course(dt) {
     if (o.k === 'balloon') { const t = BALLOON[o.c || 0]; basis(o.ph + T * .15, 0, 0, B); R.put(M.balloon, x, y, o.s, B, 1, t[0], t[1], t[2], w, 1); }
     else if (o.k === 'blimp') { basis(Math.PI + Math.cos(T * o.w + o.ph) * .35, 0, 0, B); R.put(M.blimp, x, y, o.s, B, 1, .95, .75, .2, w, 1); }
     else if (o.k === 'mill') { R.put(M.mill, x, 0, o.s, yawBasis(-1, 0), 1, 1, 1, 1, w, 1); basis(0, 0, -(F.t * o.w + o.ph), B); R.put(M.blades, x, 20, o.s - 5, B, 1, 1, 1, 1, w, 1); }
-    else R.put(M[o.k], x, 0, o.s, yawBasis(1, 0), 1, 1, 1, 1, w, 1);
+    else R.put(M[o.k], x, 0, o.s, yawBasis(1, 0), o.k === 'barn' ? 1.25 : 1, 1, 1, 1, w, 1);
   }
 }
 function logo() {
@@ -213,7 +239,7 @@ function hud() {
   text(num(Math.round(run.shown)), 8, 7, C.white, 2);
   text('BEST ' + num(Math.max(save.best, run.total + F.score)), 8, 25, C.cream, 1, 0, 0);
   // progress
-  const bw = Math.min(150, W * .3), bx = W / 2 - bw / 2, f = clamp((F.cs - 60) / (L.length - 60), 0, 1);
+  const bw = Math.min(150, W * .3), bx = W / 2 - bw / 2, f = clamp((F.s - 60) / (L.length - 60), 0, 1);
   text('LEVEL ' + run.n, W / 2, 6, C.cream, 1, .5); bar(bx, 17, bw, 4, f, C.gold); rect(bx + bw * f - 1, 14, 3, 10, C.ink); rect(bx + bw * f, 15, 1, 8, C.white);
   for (let i = 0; i < p.hull; i++) text('[', W - 8 - (p.hull - i) * 11, 7, i < F.hull ? (F.inv > 0 && T * 10 & 1 ? C.white : C.red) : 0x3a3e68);
   text(F.st.hit + '/' + L.rings.length, W - 8, 19, C.gold, 1, 1); text('\\', W - 12 - width(F.st.hit + '/' + L.rings.length), 19, C.gold, 1, 1);
@@ -221,13 +247,42 @@ function hud() {
   const by = H - 15;
   text(']', 8, by, F.boosting ? C.white : C.blue); bar(19, by + 1, 62 * Math.min(1.5, p.bst), 5, F.boost, F.boosting ? C.white : F.boost > .25 ? C.blue : C.orange, p.bst);
   text(Math.round(F.v * 2.3) + ' KTS', 8, by - 12, C.cream);
-  // chain
+  if (F.stall && T * 8 & 1) text('STALL - NOSE DOWN', W / 2, H * .62, C.red, 1, .5);
+  text(Math.max(0, Math.round((F.y - 1.75 - F.floor()) * 3.3)) + ' FT', W - 40, by - 1, C.cream, 1, 1);
+  attitude(W - 21, H - 21);
+  // chain: the bar only drains while nothing is happening, and turns green while a trick is under way
   if (F.base) {
     const s = F.mult >= 10 ? 3 : 2, y = H - 14 - s * 8, a = num(F.base) + ' ', b = 'X' + F.mult, w = width(a, 2) + 6 + width(b, s), x = W / 2 - w / 2;
     text(a, x, H - 30, C.white, 2); text(b, x + width(a, 2) + 6, y, F.mult >= 10 ? C.orange : C.gold, s);
-    const t = clamp(F.ct / 2.9, 0, 1); bar(W / 2 - 40, H - 9, 80, 2, t, t < .35 ? C.red : C.gold);
+    const t = clamp(F.ct / CHAIN_TIME, 0, 1); bar(W / 2 - 45, H - 9, 90, 3, t, F.busy ? (T * 8 & 1 ? C.white : C.green) : t < .35 ? C.red : C.gold);
   }
+  if (F.prog) { const [t, f] = F.prog, y = H - (F.base ? 46 : 22); text(t, W / 2 - 34, y, C.white, 1, 0, 0); bar(W / 2 - 6, y + 2, 40, 3, f, C.green); }
+  if (F.lost > 1.2) { text('TURN BACK TO THE COURSE', W / 2, H * .42, T * 5 & 1 ? C.red : C.white, 1, .5); text(Math.ceil(7 - F.lost), W / 2, H * .42 + 12, C.gold, 2, .5); }
+  else nextRing();
   if (F.zone) text('TRICKS X2', W - 8, 32, T * 6 & 1 ? C.green : C.white, 1, 1);
+}
+/** Little attitude indicator: which way is up, for when the view is not telling you. */
+function attitude(cx, cy) {
+  const cb = F.cosBank, sb = F.sinBank, p = Math.asin(clamp(F.B[7], -1, 1)) * 5.5;
+  for (let j = -7; j <= 7; j++) for (let i = -7; i <= 7; i++) {
+    const q = i * i + j * j;
+    if (q > 58) continue;
+    const h = -j * cb - i * sb + p; // height above the horizon in the pilot's frame
+    rect(cx + i * 2 - 1, cy + j * 2 - 1, 2, 2, q > 45 ? C.ink : Math.abs(h) < .55 ? C.white : h > 0 ? 0x58a8f0 : 0x98683c);
+  }
+  rect(cx - 7, cy - 1, 5, 2, C.gold); rect(cx + 3, cy - 1, 5, 2, C.gold); rect(cx - 1, cy - 1, 2, 2, C.gold);
+}
+/** When the next ring is out of view, a small marker sits on the edge of the screen it lies beyond. */
+const spot = [0, 0, 0];
+function nextRing() {
+  const g = L.rings[F.ri], { W, H } = R;
+  if (!g) return;
+  R.project(F.rx(g), F.ry(g), g.s, E, spot);
+  let [x, y, z] = spot; const m = 14;
+  if (z > 0 && x > m && x < W - m && y > m && y < H - m) return;
+  x -= W / 2; y -= H / 2; if (z < 0) y = Math.abs(y) + H * .2;
+  const k = Math.min((W / 2 - m) / Math.max(1, Math.abs(x)), (H / 2 - 34) / Math.max(1, Math.abs(y)));
+  text('\\', W / 2 + x * k, H / 2 + y * k - 3, T * 4 & 1 ? C.gold : C.orange, 1, .5);
 }
 function popups(dt) {
   const { W, H } = R;
@@ -244,19 +299,27 @@ function popups(dt) {
     banner.t += dt; const b = banner, life = b.hint ? 2.4 : 3.2;
     if (b.t > life) banner = null;
     else {
-      const k = smooth(0, .25, b.t) * (1 - smooth(life - .25, life, b.t)), y = H * (b.hint ? .7 : .3), h = (b.hint ? 17 : 38) * k;
+      const k = smooth(0, .25, b.t) * (1 - smooth(life - .25, life, b.t)), y = H * (b.hint ? (tips && F.rolling ? .45 : .7) : .3), h = (b.hint ? 17 : 38) * k;
       rect(0, y - h / 2, W, h, C.panel, .72); rect(0, y - h / 2, W, 1, C.gold); rect(0, y + h / 2, W, 1, C.gold);
       if (k > .9) if (b.hint) text(b.a, W / 2, y - 3, C.white, 1, .5); else { text(b.a, W / 2, y - 15, C.gold, 2, .5); text(b.b, W / 2, y + 6, C.white, 1, .5); }
     }
   }
 }
-const KEYS = [['ARROWS / WASD', 'STEER'], ['Q  E', 'TAP: BARREL ROLL  HOLD: KNIFE EDGE'], ['SPACE', 'LOOP (WITH DOWN: OUTSIDE LOOP)'], ['F', 'HOLD: INVERTED'], ['SHIFT', 'BOOST']];
+const keyRows = () => [
+  ['ARROWS / WASD', `${save.flip ? 'DOWN' : 'UP'} LIFTS THE NOSE, SIDES ROLL`],
+  ['TO TURN', 'BANK, THEN LIFT THE NOSE'],
+  ['Q  E', 'RUDDER: FINE AIM, KNIFE EDGE'],
+  ['SHIFT / SPACE', 'BOOST / AIR BRAKE'],
+  ['MOUSE', 'LOOK AROUND, WHEEL ZOOMS, C RESETS'],
+];
 function keyHelp(x, y, w) {
-  panel(x, y, w, KEYS.length * 11 + 9);
-  KEYS.forEach(([a, b], i) => { text(a, x + 8, y + 6 + i * 11, C.gold); text(b, x + 104, y + 7 + i * 11, C.cream, 1, 0, 0); });
+  const K = keyRows();
+  panel(x, y, w, K.length * 11 + 9);
+  K.forEach(([a, b], i) => { text(a, x + 8, y + 6 + i * 11, C.gold); text(b, x + 104, y + 7 + i * 11, C.cream, 1, 0, 0); });
 }
 const SOUND = ['ON', 'NO MUSIC', 'OFF'];
 const soundItem = () => ({ t: 'SOUND', v: SOUND[save.sound], adj: 1, go: d => { save.sound = (save.sound + d + 3) % 3; snd.setMode(save.sound); store(); } });
+const viewItem = () => ({ t: 'MOUSE VIEW', v: save.free ? 'STAYS PUT' : 'RETURNS', adj: 1, go: () => { save.free = !save.free; store(); } });
 const flipItem = () => ({ t: 'UP KEY', v: save.flip ? 'DIVES' : 'CLIMBS', adj: 1, go: () => { save.flip = !save.flip; store(); } });
 
 const screens = {
@@ -284,7 +347,7 @@ const screens = {
     let l = '', ly = y + 21; // wrap the blurb
     for (const t of p.d.split(' ')) { if (width(l + ' ' + t, 1, 0) > w - 18) { text(l, x + 9, ly, C.cream, 1, 0, 0); ly += 9; l = t; } else l = l ? l + ' ' + t : t; }
     text(l, x + 9, ly, C.cream, 1, 0, 0);
-    [['SPEED', (p.spd - .8) / .56], ['HANDLING', (p.hnd - 20) / 22], ['ROLL', (p.rr - 5) / 11], ['BOOST', p.bst / 2]].forEach(([t, v], i) => { text(t, x + 9, y + 43 + i * 11, C.cream); bar(x + 76, y + 44 + i * 11, w - 86, 4, v, C.orange); });
+    [['SPEED', (p.spd - .8) / .56], ['PITCH', (p.pr - 1.1) / 1.6], ['ROLL', (p.rr - 1.4) / 5.2], ['BOOST', p.bst / 2]].forEach(([t, v], i) => { text(t, x + 9, y + 43 + i * 11, C.cream); bar(x + 76, y + 44 + i * 11, w - 86, 4, v, C.orange); });
     text('HULL', x + 9, y + 87, C.cream); for (let i = 0; i < p.hull; i++) text('[', x + 76 + i * 11, y + 87, C.red);
     const can = own || save.cash >= p.$;
     panel(x, y + 105, w, 3 * 16 + 7);
@@ -298,17 +361,17 @@ const screens = {
   },
   fly(dt) {
     hud(); popups(dt);
-    if (tips && F.phase === 'takeoff') { const w = Math.min(312, R.W - 16); keyHelp(R.W / 2 - w / 2, R.H - 74, w); }
-    if (press.pause) { go('pause'); snd.engine(false); }
+    if (tips && F.rolling) { const w = Math.min(312, R.W - 16); keyHelp(R.W / 2 - w / 2, R.H - 74, w); }
+    if (press.pause || press.unlock) { go('pause'); release(); snd.engine(false); }
   },
   pause() {
-    const { W, H } = R, w = 170, x = W / 2 - w / 2, y = H / 2 - 74;
+    const { W, H } = R, w = 170, x = W / 2 - w / 2, y = H / 2 - 88;
     hud(); rect(0, 0, W, H, C.ink, .45);
     text('PAUSED', W / 2, y - 20, C.gold, 2, .5);
-    panel(x, y, w, 5 * 16 + 7);
-    menu([{ t: 'RESUME', go: () => go('fly') }, { t: 'RESTART LEVEL', go: retry }, soundItem(), flipItem(), { t: 'QUIT TO MENU', go: () => toTitle() }], x, y + 4, w);
-    const k = Math.min(312, W - 16); keyHelp(W / 2 - k / 2, y + 96, k);
-    if (press.pause) { ui.sel = 0; go('fly'); }
+    panel(x, y, w, 6 * 16 + 7);
+    menu([{ t: 'RESUME', go: resume }, { t: 'RESTART LEVEL', go: retry }, soundItem(), flipItem(), viewItem(), { t: 'QUIT TO MENU', go: () => toTitle() }], x, y + 4, w);
+    const k = Math.min(312, W - 16); keyHelp(W / 2 - k / 2, y + 112, k);
+    if (press.pause) resume();
   },
   clear(dt) {
     const { W, H } = R, a = tally, w = 214, x = wideView() ? 14 : W / 2 - w / 2, y = Math.max(8, H / 2 - 112), st = F.st; a.t += dt;
@@ -339,22 +402,24 @@ const screens = {
     menu([{ t: 'TRY AGAIN', go: retry }, { t: 'HANGAR', v: '$' + num(save.cash), go: () => { back = 'title'; shop = save.plane; load(run.n); snap(); go('hangar'); } }, { t: 'QUIT TO MENU', go: () => toTitle() }], x, y + 93, w);
   },
 };
+function resume() { go('fly'); capture(); }
 function leaveShop() {
   if (back === 'clear') { go('clear'); blend = 1; return; }
   load(run.n); snap(); go('title');
 }
 
 // ---------------------------------------------------------------- frame
-const E = { t: 0, bx: 0, by: 0, wide: 0, flash, sun: SUN };
+const E = { t: 0, bx: 0, by: 0, back: 0, flash, sun: SUN };
 function smoke(dt) {
-  if (F.phase === 'takeoff' && F.s < 90) return;
-  const p = F.p, col = F.boosting ? 0xffc060 : F.hull <= 1 ? 0x50566c : F.zone ? 0x9cf0a0 : 0xf4f4f8;
-  smoke.c = (smoke.c || 0) + dt * 125;
+  if (F.grounded) return;
+  const p = F.p, B = F.B, col = F.boosting ? 0xffc060 : F.hull <= 1 ? 0x50566c : F.zone ? 0x9cf0a0 : 0xf4f4f8;
+  const life = F.busy || mode === 'clear' ? 2.4 : .6; // tricks leave their shape hanging in the air
+  smoke.c = (smoke.c || 0) + dt * 110;
   while (smoke.c > 1) {
-    smoke.c--; const j = Math.random() * F.v * dt;
-    spawn(F.x + B[6] * p.tail, F.y + B[7] * p.tail, F.s + B[8] * p.tail - j, (Math.random() - .5) * 1.4, (Math.random() - .5) * 1.4, 0, F.loop || mode === 'clear' ? 1.5 : .5, .5, col, .92 + Math.random() * .08);
+    smoke.c--; const j = Math.random() * F.v * dt, k = p.tail - j;
+    spawn(F.x + B[6] * k, F.y + B[7] * k, F.s + B[8] * k, (Math.random() - .5) * 1.4, (Math.random() - .5) * 1.4, 0, life, .5, col, .92 + Math.random() * .08);
   }
-  if (F.rm === 4 || F.rm === 1) for (const q of [-5, 5]) spawn(F.x + B[0] * q, F.y + B[1] * q, F.s + B[2] * q, 0, 0, F.v * .35, .3, .35, 0xffffff);
+  if (Math.abs(F.P) > 2 || Math.abs(F.pull || 0) > 1.3) for (const q of [-5, 5]) spawn(F.x + B[0] * q, F.y + B[1] * q, F.s + B[2] * q, 0, 0, 0, .35, .3, 0xffffff);
 }
 function frame(now) {
   requestAnimationFrame(frame);
@@ -366,11 +431,11 @@ function frame(now) {
   const flying = mode === 'fly' || mode === 'clear' || mode === 'over';
   if (flying) {
     const n = Math.ceil(dt / .009); // substeps keep fast planes from skipping thin obstacles
-    for (let i = 0; i < n && F; i++) { F.step(dt / n, inp); inp.loop = false; }
-    head += L.curve(F.cs) * F.v * dt * 2;
+    for (let i = 0; i < n; i++) F.step(dt / n, inp);
+    head += L.curve(F.s) * F.d[2] * F.v * dt * 2;
     spin += dt * (14 + F.v * .25);
     if (mode === 'fly') {
-      snd.engine(F.phase !== 'dead', F.v * (1 + Math.sin(F.pitch) * .12), F.boosting, !F.p.prop);
+      snd.engine(F.phase !== 'dead', F.v * (1 + F.B[7] * .15) * (F.braking ? .7 : 1), F.boosting, !F.p.prop);
       if (F.phase === 'dead') { overAt += dt; if (overAt > 2.3) { overAt = 0; gameOver(); } } else overAt = 0;
     } else snd.engine(mode === 'clear', 30, false, !F.p.prop);
   } else if (mode === 'title' || mode === 'hangar') spin += dt * 9;
@@ -379,7 +444,7 @@ function frame(now) {
   const near = R.W > 430 ? 0 : 4;
   if (mode === 'title') { const wide = wideView(); camOrbit(0, PARK_Y + (wide ? .4 : -1.2), PARK_S, 2.45 + Math.sin(T * .16) * .45, (wide ? 16 : 19) + near, 5.2, wide ? .3 : 0); }
   else if (mode === 'hangar') { const wide = wideView(); camOrbit(0, PARK_Y + (wide ? .2 : -3), PARK_S, T * .45, (wide ? 14 : 17) + near, 6, wide ? .3 : 0); }
-  else if (mode === 'clear') camOrbit(F.x, F.y, F.cs, 2.6 + tally.t * .25, 17 + near * 2, 3.4, wideView() ? near ? .38 : .32 : 0);
+  else if (mode === 'clear') camOrbit(F.x, F.y, F.s, 2.6 + tally.t * .25, 17 + near * 2, 3.4, wideView() ? near ? .38 : .32 : 0);
   else if (mode !== 'pause') camChase(dt);
   if (mode !== 'pause') blendCam(dt, mode === 'fly' ? 1.7 : 1);
   shake = Math.max(0, shake - dt * 1.8);
@@ -388,25 +453,30 @@ function frame(now) {
 
   // world
   const orbit = mode === 'title' || mode === 'hangar' || mode === 'clear' || blend < 1;
-  props(orbit);
+  const facing = Math.cos(cam.yaw), rear = orbit ? 288 : facing > .55 ? 0 : facing > -.35 ? 330 : 650; // how much world to keep behind the camera
+  props(rear);
   if (mode === 'title' || mode === 'hangar') {
     basis(0, 0, 0, B); drawPlane(mode === 'title' ? plane() : PLANES[shop], 0, PARK_Y, PARK_S, B, .95, 0, 1);
     R.put(M.arch, 0, 0, RUNWAY_END - 20, yawBasis(1, 0), 1.35, .3, .6, .95, .5, 1);
     if (mode === 'title') logo();
   } else {
     course(mode === 'pause' ? 0 : dt);
-    basis(F.yaw, F.pitch, F.roll, B);
-    if (!(F.inv > 0 && F.phase === 'fly' && T * 16 & 1)) drawPlane(F.p, F.x, F.y, F.s, B, .95, mode !== 'pause', F.s < 180);
-    if (mode !== 'pause' && F.phase !== 'dead') { basis(F.yaw, F.pitch, F.roll, B); smoke(dt); }
+    if (!(F.inv > 0 && F.phase === 'fly' && T * 16 & 1)) {
+      const g = F.floor(); R.shadowY = g;
+      drawPlane(F.p, F.x, F.y, F.s, F.B, .95, mode !== 'pause', F.y - g < 14);
+      R.shadowY = 0;
+    }
+    if (mode !== 'pause' && F.phase !== 'dead') smoke(dt);
     if (F.phase === 'dead' && F.y > 2) spawn(F.x, F.y, F.s, 0, 4, 0, 1.2, 1.6, Math.random() < .4 ? 0xf48028 : 0x3c3c4c);
   }
   Object.assign(E, env); E.t = T;
-  const kc = Math.cos(cam.yaw), kn = Math.sin(cam.yaw); SUN[0] = KEY[0] * kc + KEY[2] * kn; SUN[2] = KEY[2] * kc - KEY[0] * kn; E.wide = orbit ? 1 : 0; E.head = head;
+  const kc = Math.cos(cam.yaw), kn = Math.sin(cam.yaw); SUN[0] = KEY[0] * kc + KEY[2] * kn; SUN[2] = KEY[2] * kc - KEY[0] * kn; E.back = rear; E.head = head;
   const bk = orbit ? 0 : 1, ease = E.ease = clamp((E.ease || 0) + (bk ? dt : -9), 0, 1);
   E.bx = orbit ? 0 : L.curve(cam.s + 40) * ease; E.by = orbit ? 0 : L.hill(cam.s) * ease;
   flash[3] = Math.max(0, flash[3] - dt * 3.2); E.flash = calm.matches ? [0, 0, 0, 0] : flash;
   R.scene(E, L, stepFx(mode === 'pause' ? 0 : dt, R.pd, cam));
 
+  canvas.style.cursor = mode === 'fly' ? 'none' : '';
   screens[mode](dt);
   R.flushUI();
   snd.tick();
@@ -429,13 +499,13 @@ function fit() {
 try {
   R = new Renderer(canvas); ui.bind(R);
   snd.setMode(save.sound);
-  initInput(canvas, () => { snd.unlock(); snd.setMusic(true); });
+  initInput(canvas, () => { snd.unlock(); snd.setMusic(true); }, () => mode === 'fly');
   document.addEventListener('visibilitychange', () => { snd.suspend(document.hidden); if (document.hidden && mode === 'fly') go('pause'); });
   addEventListener('blur', () => { if (mode === 'fly') { go('pause'); snd.engine(false); } });
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); msg.hidden = false; msg.textContent = 'The graphics driver reset. Reload to keep flying.'; });
   fit(); load(save.max);
   msg.remove(); canvas.focus();
-  if (location.hash === '#dev') window.dev = { get F() { return F; }, get L() { return L; }, R, save, load, go, takeOff, get mode() { return mode; }, set shop(v) { shop = v; } };
+  if (location.hash === '#dev') window.dev = { get F() { return F; }, get L() { return L; }, R, save, load, go, takeOff, get mode() { return mode; }, eye, set shop(v) { shop = v; } };
   requestAnimationFrame(frame);
 } catch (e) {
   console.error(e);
