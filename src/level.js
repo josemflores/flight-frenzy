@@ -191,7 +191,7 @@ export function makeLevel(n, seed, planeSpeed = 1) {
     s += speed * lerp(.5, .1, d);
   }
   L.length = s + speed * 1.6;
-  if (n === 1) L.hints.push({ s: RUNWAY_END - 60, t: 'W / S: PITCH    A / D: TURN' }, { s: RUNWAY_END + 330, t: '{ROLL}' });
+  if (n === 1) L.hints.push({ s: RUNWAY_END - 60, t: '{STEER}' }, { s: RUNWAY_END + 330, t: '{ROLL}' });
   L.hints.sort((a, b) => a.s - b.s);
   L.obs.sort((a, b) => a.s - b.s);
 

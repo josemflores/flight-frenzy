@@ -23,6 +23,25 @@ export function keyboardPilot({ delay = .13, rate = .07, sloppy = 0, rnd = Math.
   };
 }
 
+/** The same person in easy mode: steers at the ring, holds roll for a narrow gate. */
+export function easyPilot({ sloppy = 0, rnd = Math.random } = {}) {
+  let aim = null, wob = [0, 0], next = 0, held = {}; const queue = [];
+  return f => {
+    if (f.t >= next) {
+      next = f.t + .07; const g = f.L.rings[f.ri], w = { pitch: 0, yaw: 0, roll: 0 };
+      if (aim !== f.ri) { aim = f.ri; wob = [(rnd() - .5) * sloppy, (rnd() - .5) * sloppy]; }
+      if (g) {
+        const eta = Math.max(.12, (g.s - f.s) / f.v), ph = (f.t + eta) * g.w + g.ph, lead = .13 + 1 / f.agi, key = (d, v) => (Math.abs(d - v * lead) < 1.2 ? 0 : Math.sign(d - v * lead));
+        w.yaw = key(g.x + (g.ax || 0) * Math.sin(ph) + wob[0] - f.x, f.vx); w.pitch = key(g.y + (g.ay || 0) * Math.sin(ph) + wob[1] - f.y, f.vy);
+        if (g.k === 1 && eta < .7) w.roll = 1;
+      }
+      queue.push([f.t + .13, w]);
+    }
+    while (queue.length && queue[0][0] <= f.t) held = queue.shift()[1];
+    return held;
+  };
+}
+
 function decide(f, wob) {
   const { B, L, p } = f, R = L.rings;
   if (f.grounded) return { pitch: 1, yaw: 0, roll: 0 };

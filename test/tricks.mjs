@@ -65,6 +65,13 @@ for (const plane of PLANES) {
     assert(bank(far) > 1.2 && pitch(far) > -.2, `${plane.name}: let go on edge and it stays on edge, without falling out of the sky`);
   }
 }
+{ // Friction at the end of a full roll: let go a bit early or late and the wings still end up level.
+  for (const plane of PLANES) for (const deg of [300, 345, 375, 400, 420]) for (const roll of [1, -1]) {
+    const r = perform((f, t, m) => { m.a = (m.a || 0) + Math.abs(f.P) / 120; m.off = m.off || m.a * 57.3 > deg; return m.off ? {} : { roll }; }, { plane, y: 80, secs: deg / 57.3 / plane.rr + 2 });
+    assert(Math.abs(bank(r.f)) < .06 && Math.abs(pitch(r.f)) < .08 && Math.abs(r.f.d[0]) < .05, `${plane.name}: let go after ${deg} degrees and it flies on straight and level`);
+    assert(r.names[0] === 'AILERON ROLL', 'and it still counts');
+  }
+}
 { // Crashing takes a real mistake.
   const hull = PLANES[0].hull;
   const gate = (f, L) => { for (const q of [-5.6, 5.6]) L.obs.push({ k: 'pylon', s: 190, x: q, y: 0, near: 99, hit: 0, gate: 1 }); f.y = 18; f.add('ring', '', 100); };

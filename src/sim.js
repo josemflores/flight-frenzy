@@ -4,7 +4,7 @@
 // Pitch, yaw and roll are three separate controls: each key turns the plane about one of its own axes
 // and does nothing else. There are no canned manoeuvres: tricks are recognised afterwards from what the
 // aircraft really did (see `spot`).
-import { clamp, lerp, ground } from './level.js';
+import { clamp, lerp, smooth, ground } from './level.js';
 import { basis, rollBy, pitchBy, yawBy, square } from './attitude.js';
 
 const TAU = Math.PI * 2;
@@ -87,7 +87,7 @@ export class Flight {
     const live = this.phase === 'fly' && this.rec <= 0;
 
     // Keys are on/off, control surfaces are not: a tap is a nudge, holding builds to full deflection.
-    const ease = (c, q) => { const w = live ? clamp(inp[q] || 0, -1, 1) : 0; return c + (w - c) * (1 - Math.exp(-dt * (Math.abs(w) > Math.abs(c) || w * c < 0 ? 6 : 13))); };
+    const ease = (c, q) => { const w = live ? clamp(inp[q] || 0, -1, 1) : 0; return c + (w - c) * (1 - Math.exp(-dt * (Math.abs(w) > Math.abs(c) || w * c < 0 ? 8 : 14))); };
     this.cp = ease(this.cp, 'pitch'); this.cy = ease(this.cy, 'yaw'); this.cr = ease(this.cr, 'roll');
     this.bumpT -= dt;
 
@@ -97,7 +97,7 @@ export class Flight {
 
     if (this.rec > 0 || this.phase === 'done') this.autopilot(dt);
     else if (this.grounded) this.taxi(dt);
-    else this.fly(dt);
+    else this.fly(dt, inp);
 
     if (this.phase === 'fly') {
       if (!this.grounded && this.rec <= 0) this.touch();
@@ -115,7 +115,7 @@ export class Flight {
   }
 
   /** Airborne: each control turns the nose about its own axis, and the flight path follows the nose. */
-  fly(dt) {
+  fly(dt, inp) {
     const { B, d, p, L } = this, V = L.speed, h = this.level, cb = this.cosBank, sb = this.sinBank;
     const bite = clamp(this.v / (V * .72), .3, 1.1);        // slow air = softer controls
     const fast = Math.pow(V / 50, .4);                      // later levels fly faster, keep loops loop-sized
@@ -127,8 +127,12 @@ export class Flight {
     let Q = this.cp * p.pr * bite * fast * (this.cp < 0 ? .85 : 1) * (this.braking ? 1.15 : 1);
     let Y = this.cy * p.yr * bite * fast;
     const pull = Q;
-    // Hands off and nearly level, it settles. Past that it stays exactly where you put it.
-    if (Math.abs(this.cr) < .08 && cb > .6) P -= sb * p.stab;
+    // Friction at the end of a full roll: the wings drag as they come round to level, and if you let go
+    // anywhere near it they catch there. Otherwise nearly level wings settle, and past that they stay put.
+    const bank = Math.atan2(sb, cb), turned = Math.abs(this.roll) > 4.4;
+    if (turned) { const cap = lerp(p.rr, 1.3, smooth(.8, .97, cb)); P = clamp(P, -cap, cap); }
+    if (!inp.roll && turned && cb > .1) P = lerp(-bank * 7, P, Math.min(1, Math.abs(this.cr) * 1.5));
+    else if (Math.abs(this.cr) < .08 && cb > .6) P -= sb * p.stab;
     if (Math.abs(this.cp) < .08 && cb > .6 && Math.abs(B[7]) < .3) Q -= B[7] * .8;
     // Gravity only nags a little when the wings are not holding you up; a stall drops the nose for real.
     const drop = (G / Math.max(this.v, 15)) * (.1 * (1 - cb) * h + (stall ? 1.5 : 0));
@@ -375,7 +379,7 @@ export class Flight {
       if (Math.abs(o.s - this.s) > ds) {
         if (o.in) { // just left it behind
           o.in = 0;
-          if (!o.hit && o.near < 2.4 && this.rec <= 0) {
+          if (!o.hit && o.near < (o.gate ? 6 : 2.4) && this.rec <= 0) {
             this.st.near++;
             this.add('near', o.k === 'barn' ? 'BARNSTORMER' : o.gate ? 'THREADED IT' : o.near < 1 ? 'CLOSE SHAVE' : 'NEAR MISS', TRICK_PTS.near * (o.k === 'barn' ? 3 : o.near < 1 ? 1.75 : 1));
           }

@@ -4,6 +4,7 @@ import { basis } from './attitude.js';
 import { M, LOGO } from './models.js';
 import { makeLevel, clamp, lerp, smooth, RUNWAY_END } from './level.js';
 import { Flight, medals, CHAIN_TIME } from './sim.js';
+import { EasyFlight } from './easy.js';
 import { PLANES } from './planes.js';
 import { initInput, pollInput, endFrame, press, mouse, look, capture, release, ROLL } from './input.js';
 import { ui, C, text, width, rect, panel, bar, menu, num } from './ui.js';
@@ -46,7 +47,7 @@ const plane = () => PLANES[save.plane];
 function load(n, seed = Math.random() * 1e9 | 0) {
   L = makeLevel(n, seed, plane().spd);
   env = SKIES[Math.floor((n - 1) / 2) % SKIES.length];
-  F = new Flight(L, plane(), onFx, { takeoff: true });
+  F = newFlight({ takeoff: true });
   run.n = n; head = 0;
   clearFx();
 }
@@ -55,8 +56,11 @@ function toTitle(n = Math.min(run.n, save.max)) { release(); load(n); run.total 
 /** Glide from wherever the camera is into the next shot. */
 function snap(k = 0) { Object.assign(from, cam); blend = k; }
 
+/** Easy and normal mode are two ways to fly the same course; everything else is shared. */
+const newFlight = o => new (save.easy ? EasyFlight : Flight)(L, plane(), onFx, o);
+const bestKey = () => save.easy ? 'bestEasy' : 'best';
 function takeOff() {
-  F = new Flight(L, plane(), onFx, { takeoff: true });
+  F = newFlight({ takeoff: true });
   run.total = run.shown = 0; tips = run.n <= 2 ? 1 : 0;
   resetEye(); snap(); go('fly'); capture(); pops.length = 0;
   banner = { a: 'LEVEL ' + run.n, b: L.name, t: 0 };
@@ -65,9 +69,9 @@ function takeOff() {
 function nextLevel() {
   const hull = Math.min(plane().hull, F.hull + 2);
   load(run.n + 1);
-  F = new Flight(L, plane(), onFx, { hull });
+  F = newFlight({ hull });
   blend = 1; go('fly'); capture(); pops.length = 0; flash = [1, 1, 1, 1];
-  resetEye(); camChase(0);
+  resetEye(); camFly(0);
   banner = { a: 'LEVEL ' + run.n, b: L.name, t: 0 };
 }
 function retry() { load(run.n, L.seed); takeOff(); }
@@ -78,7 +82,7 @@ function finish() {
   const cash = st.hit * 10 + st.perfect * 5 + st.tricks * 8 + Math.round([0, 100, 250, 600][k] * (1 + (run.n - 1) * .15) / 10) * 10;
   run.total += sc; F.score = 0;
   save.cash += cash; save.max = Math.max(save.max, run.n + 1);
-  const rec = run.total > save.best; if (rec) save.best = run.total;
+  const rec = run.total > save[bestKey()]; if (rec) save[bestKey()] = run.total;
   store();
   tally = { sc, k, m, cash, rec, t: 0 };
   snd.sfx('win'); snap(); go('clear'); toast = null; banner = null;
@@ -86,7 +90,7 @@ function finish() {
 function gameOver() {
   release();
   const cash = F.st.hit * 5; run.total += F.score; F.score = 0;
-  const rec = run.total > save.best && run.total > 0; if (rec) save.best = run.total;
+  const rec = run.total > save[bestKey()] && run.total > 0; if (rec) save[bestKey()] = run.total;
   save.cash += cash; store();
   tally = { cash, rec, t: 0 };
   snd.sfx('over'); snd.engine(false); go('over');
@@ -107,6 +111,7 @@ function onFx(e, a) {
     case 'bank': if (a.p >= 500) { toast = { t: '+' + num(a.p), a: 0 }; snd.sfx('bank'); } break;
     case 'miss': snd.sfx('miss'); break;
     case 'rotate': banner = { a: `TAP ${save.flip ? 'S' : 'W'} TO LIFT OFF`, t: 0, hint: 1 }; break;
+    case 'loop': snd.sfx('loop'); break;
     case 'stall': snd.sfx('no'); break;
     case 'scrape': {
       const tree = a === 'pine' || a === 'oak', c = a === 'water' ? [0x4c98dc, 0xa8e0f4, 0xffffff] : tree ? [0x2c7838, 0x58b048, 0x98d858] : a === 'ground' ? [0xd0ba80, 0x98d858, 0xffffff] : [0xfcd040, 0xf4f4ec, 0x9098a8];
@@ -115,7 +120,7 @@ function onFx(e, a) {
     case 'touch': burst(8, F.x, F.y - 1.6, F.s, 6, .5, .5, [0xd0ba80, 0xffffff], F.v * .8); snd.sfx('move'); break;
     case 'reset': flash = [1, 1, 1, 1]; resetEye(); banner = { a: 'BACK ON COURSE', t: 0, hint: 1 }; break;
     case 'zone': if (a) snd.sfx('zone'); break;
-    case 'hint': banner = { a: a.replace('{ROLL}', ['HOLD ^ OR _ ARROW TO ROLL', 'SWIPE THE MOUSE SIDEWAYS TO ROLL', 'HOLD Q OR E TO ROLL'][save.roll]), t: 0, hint: 1 }; break;
+    case 'hint': banner = { a: a.replace('{STEER}', save.easy ? 'FLY THROUGH THE RINGS' : 'W / S: PITCH    A / D: TURN').replace('{ROLL}', (save.easy ? ['TAP ^ OR _ ARROW: ROLL    SPACE: LOOP', 'FLICK THE MOUSE: ROLL    SPACE: LOOP', 'TAP Q OR E: ROLL    SPACE: LOOP'] : ['HOLD ^ OR _ ARROW TO ROLL', 'SWIPE THE MOUSE SIDEWAYS TO ROLL', 'HOLD Q OR E TO ROLL'])[save.roll]), t: 0, hint: 1 }; break;
     case 'crash':
       shake = 1; flash = [1, .9, .7, .5]; snd.sfx('crash');
       burst(46, F.x, F.y, F.s, 22, .9, 1.1, a.k === 'water' ? [0x4c98dc, 0xa8e0f4, 0xffffff] : [0xf48028, 0xfcd040, 0xf4f4ec, 0x50566c], F.v * .5);
@@ -133,7 +138,7 @@ function onFx(e, a) {
  */
 const eye = { yaw: 0, pitch: 0, roll: 0, zoom: 1.78, dist: 25, push: 0, lx: 0, ly: 0, idle: 9, ex: 0, ey: 0, es: 0 };
 const wrap = a => a - Math.round(a / 6.283185) * 6.283185;
-function resetEye() { Object.assign(eye, { yaw: Math.atan2(F.B[6], F.B[8]), pitch: 0, roll: 0, zoom: 1.78, push: 0, lx: 0, ly: 0, idle: 9, ex: 0, ey: 0, es: 0 }); }
+function resetEye() { Object.assign(eye, { yaw: Math.atan2(F.B[6], F.B[8]), pitch: 0, roll: 0, zoom: 1.78, push: 0, lx: 0, ly: 0, idle: 9, ex: 0, ey: 0, es: 0 }); lock.on = 0; }
 const EB = new Float64Array(9);
 function camChase(dt) {
   const { B: P, d } = F, e = eye, k = r => 1 - Math.exp(-dt * r);
@@ -148,12 +153,7 @@ function camChase(dt) {
   const c = (v, m) => clamp(v * Math.exp(-dt * 1.9), -m, m);
   e.ex = c(e.ex - (vx - along * hx + slip * hx * .3) * dt, 13); e.es = c(e.es - (vs - along * hs + slip * hs * .3) * dt, 13);
   e.ey = c(e.ey - (d[1] * F.v + F.w) * dt, 8);
-  // Mouse look
-  if (blend >= 1 && (look.dx || look.dy)) { e.lx = wrap(e.lx + look.dx * .0042); e.ly = clamp(e.ly + look.dy * .0036, -1.25, 1.3); e.idle = 0; }
-  else if (!look.held) e.idle += dt;
-  if (press.view) e.idle = 99;
-  if (e.idle > (save.free ? 90 : 2.5)) { const q = k(e.idle > 90 ? 9 : 1.6); e.lx -= e.lx * q; e.ly -= e.ly * q; if (Math.abs(e.lx) + Math.abs(e.ly) < .002) { e.lx = e.ly = 0; e.idle = 9; } }
-  e.dist = clamp(e.dist + look.wheel * 2.5, 15, 55);
+  mouseLook(dt);
 
   const yaw = e.yaw + e.lx, pitch = clamp(e.pitch - e.ly, -1.4, 1.2), D = e.dist + e.push, up = 4 + D * .1;
   basis(yaw, pitch, 0, EB);
@@ -167,6 +167,37 @@ function camChase(dt) {
   const mx = Math.atan(R.W / R.H / e.zoom) * .6, my = Math.atan(1 / e.zoom) * .62;
   cam.yaw += ax - clamp(ax, -mx, mx); cam.pitch += ay - clamp(ay, -my * .62, my); // tighter below, where the score sits
 }
+/** Mouse (or arrow key) movement orbits the view; left alone it drifts back behind the plane. */
+function mouseLook(dt) {
+  const e = eye, k = r => 1 - Math.exp(-dt * r);
+  if (blend >= 1 && (look.dx || look.dy)) { e.lx = wrap(e.lx + look.dx * .0042); e.ly = clamp(e.ly + look.dy * .0036, -1.25, 1.3); e.idle = 0; }
+  else if (!look.held) e.idle += dt;
+  if (press.view) e.idle = 99;
+  if (e.idle > (save.free ? 90 : 2.5)) { const q = k(e.idle > 90 ? 9 : 1.6); e.lx -= e.lx * q; e.ly -= e.ly * q; if (Math.abs(e.lx) + Math.abs(e.ly) < .002) { e.lx = e.ly = 0; e.idle = 9; } }
+  e.dist = clamp(e.dist + look.wheel * 2.5, 15, 55);
+}
+/**
+ * Easy mode's camera: locked on behind the course, so the plane stays in view and rings stay ahead.
+ * Looking around swings that same shot about the plane.
+ */
+const lock = { on: 0, x: 0, y: 7, pitch: 0, roll: 0, d: 24.5 };
+function camLock(dt) {
+  mouseLook(dt);
+  const p = lock, e = eye, cut = !p.on, k = cut ? 1 : 1 - Math.exp(-dt * 7), slow = cut ? 1 : 1 - Math.exp(-dt * 2.5);
+  const by = F.loop ? lerp(F.loop.y, F.y, .55) : F.y, turn = L.curve(F.cs) / L.bend; p.on = 1;
+  p.d += ((F.loop ? 9 : F.boosting ? 3.5 : 0) + e.dist - .5 - p.d) * slow;
+  p.x += (F.x * .84 - p.x) * k; p.y += (Math.max(by * .88 + 9, 7) - p.y) * (F.loop ? slow : k);
+  p.pitch += (Math.atan2(F.y + 1.5 - p.y, p.d) * .55 - .02 - p.pitch) * k;
+  p.roll += (clamp(F.vx / F.hnd, -1, 1) * .13 + turn * .05 - p.roll) * k;
+  e.zoom += ((F.boosting ? 1.5 : 1.78) - e.zoom) * slow;
+  // Offset from the plane, swung by the look angles (all zero most of the time).
+  const c = Math.cos(e.lx), n = Math.sin(e.lx), v = Math.cos(e.ly), w = Math.sin(e.ly);
+  let ox = p.x - F.x, oy = p.y - F.y, os = F.cs - p.d - F.s;
+  [oy, os] = [oy * v - os * w, os * v + oy * w]; [ox, os] = [ox * c + os * n, os * c - ox * n];
+  cam.x = F.x + ox; cam.y = Math.max(F.y + oy, F.floor(F.x + ox, F.s + os) + 1.6); cam.s = F.s + os;
+  cam.yaw = (F.x - p.x) * .02 + turn * .1 + e.lx; cam.pitch = clamp(p.pitch - e.ly, -1.4, 1.2); cam.roll = p.roll; cam.zoom = e.zoom;
+}
+const camFly = dt => (F.easy ? camLock(dt) : camChase(dt));
 /** Orbit a point; `side` slides the subject across the screen to make room for menus. */
 function camOrbit(tx, ty, ts, a, dist, h, side, zoom = 1.8) {
   const c = Math.cos(a), n = Math.sin(a), x = tx + n * dist, s = ts + c * dist, y = ty + h;
@@ -241,7 +272,7 @@ function hud() {
   const { W, H } = R, p = plane();
   run.shown += (run.total + F.score - run.shown) * .2;
   text(num(Math.round(run.shown)), 8, 7, C.white, 2);
-  text('BEST ' + num(Math.max(save.best, run.total + F.score)), 8, 25, C.cream, 1, 0, 0);
+  text('BEST ' + num(Math.max(save[bestKey()], run.total + F.score)), 8, 25, C.cream, 1, 0, 0);
   // progress
   const bw = Math.min(150, W * .3), bx = W / 2 - bw / 2, f = clamp((F.s - 60) / (L.length - 60), 0, 1);
   text('LEVEL ' + run.n, W / 2, 6, C.cream, 1, .5); bar(bx, 17, bw, 4, f, C.gold); rect(bx + bw * f - 1, 14, 3, 10, C.ink); rect(bx + bw * f, 15, 1, 8, C.white);
@@ -311,12 +342,19 @@ function popups(dt) {
 }
 const keyRows = () => {
   const nose = `PITCH: NOSE ${save.flip ? 'DOWN / UP' : 'UP / DOWN'}`, round = 'ROLL: HOLD TO GO ALL THE WAY ROUND', cam = 'LOOK AROUND, WHEEL ZOOMS, C RESETS', m = save.roll === ROLL.MOUSE;
+  const look = [m ? 'ARROWS' : 'MOUSE', cam];
+  if (save.easy) return [
+    [save.roll === ROLL.QE ? 'WASD / ARROWS' : 'W A S D', 'STEER. IT LEVELS OUT BY ITSELF'],
+    m ? ['MOUSE', 'FLICK: BARREL ROLL'] : [save.roll === ROLL.QE ? 'Q / E' : 'ARROWS ^ _', 'TAP: BARREL ROLL  HOLD: KNIFE EDGE'],
+    ['SPACE', 'LOOP (WITH NOSE DOWN: OUTSIDE LOOP)'],
+    ['F', 'HOLD: FLY INVERTED'], ['SHIFT', 'BOOST'], look,
+  ];
   return [
     ['W / S', nose + (m ? '' : '  (OR UP, DOWN)')],
     ['A / D', 'YAW: TURN LEFT / RIGHT' + (save.roll === ROLL.QE ? '  (OR ARROWS)' : '')],
     m ? ['MOUSE', 'ROLL: SWIPE LEFT / RIGHT'] : save.roll === ROLL.QE ? ['Q / E', round] : ['ARROWS ^ _', round],
     ['SHIFT / SPACE', 'BOOST / AIR BRAKE'],
-    [m ? 'ARROWS' : 'MOUSE', cam],
+    look,
   ];
 };
 function keyHelp(x, y, w) {
@@ -327,21 +365,22 @@ function keyHelp(x, y, w) {
 const SOUND = ['ON', 'NO MUSIC', 'OFF'];
 const soundItem = () => ({ t: 'SOUND', v: SOUND[save.sound], adj: 1, go: d => { save.sound = (save.sound + d + 3) % 3; snd.setMode(save.sound); store(); } });
 const viewItem = () => ({ t: 'CAMERA', v: save.free ? 'STAYS PUT' : 'RETURNS', adj: 1, go: () => { save.free = !save.free; store(); } });
+const modeItem = () => ({ t: 'MODE', v: save.easy ? 'EASY' : 'NORMAL', adj: 1, go: () => { save.easy = !save.easy; store(); load(run.n, L.seed); } });
 const rollItem = () => ({ t: 'ROLL WITH', v: ['ARROWS', 'MOUSE', 'Q / E'][save.roll], adj: 1, go: d => { save.roll = (save.roll + d + 3) % 3; store(); } });
 const flipItem = () => ({ t: 'W KEY', v: save.flip ? 'DIVES' : 'CLIMBS', adj: 1, go: () => { save.flip = !save.flip; store(); } });
 
 const screens = {
   title() {
-    const { W, H } = R, wide = wideView(), w = 158, x = wide ? 14 : W / 2 - w / 2, y = Math.round(Math.min(H * .41, H - 142));
-    panel(x, y, w, 6 * 16 + 7);
+    const { W, H } = R, wide = wideView(), w = 158, x = wide ? 14 : W / 2 - w / 2, y = Math.round(Math.min(H * .41, H - 158));
+    panel(x, y, w, 7 * 16 + 7);
     menu([
-      { t: 'FLY', go: takeOff },
+      { t: 'FLY', go: takeOff }, modeItem(),
       { t: 'LEVEL', v: String(run.n), adj: 1, go: d => load((run.n - 1 + d + save.max) % save.max + 1) },
       { t: 'HANGAR', v: '$' + num(save.cash), go: () => { back = 'title'; shop = save.plane; snap(); go('hangar'); } },
       rollItem(), flipItem(), soundItem(),
     ], x, y + 4, w);
-    const by = y + 6 * 16 + 14;
-    text('BEST ' + num(save.best), x + 4, by, C.gold);
+    const by = y + 7 * 16 + 14;
+    text('BEST ' + num(save[bestKey()]), x + 4, by, C.gold);
     text('ARROWS + ENTER, OR MOUSE', x + 4, by + 12, C.cream, 1, 0, 0);
     if (W > 560) text(plane().name, W - 12, H - 16, C.cream, 1, 1);
   },
@@ -369,7 +408,7 @@ const screens = {
   },
   fly(dt) {
     hud(); popups(dt);
-    if (tips && F.rolling) { const w = Math.min(312, R.W - 16); keyHelp(R.W / 2 - w / 2, R.H - 74, w); }
+    if (tips && F.rolling) { const w = Math.min(312, R.W - 16); keyHelp(R.W / 2 - w / 2, R.H - (save.easy ? 85 : 74), w); }
     if (press.pause || press.unlock) { go('pause'); release(); snd.engine(false); }
   },
   pause() {
@@ -405,7 +444,7 @@ const screens = {
     text('LEVEL REACHED', x + 12, y + 34, C.cream); text(run.n, x + w - 12, y + 34, C.white, 1, 1);
     text('RUN TOTAL', x + 12, y + 46, C.cream); text(num(run.total * smooth(0, .8, a.t)), x + w - 12, y + 46, C.gold, 1, 1);
     text('CASH', x + 12, y + 58, C.cream); text('$' + num(a.cash), x + w - 12, y + 58, C.green, 1, 1);
-    text(a.rec ? 'NEW BEST RUN!' : 'BEST ' + num(save.best), W / 2, y + 71, a.rec && T * 4 & 1 ? C.white : C.orange, 1, .5);
+    text(a.rec ? 'NEW BEST RUN!' : 'BEST ' + num(save[bestKey()]), W / 2, y + 71, a.rec && T * 4 & 1 ? C.white : C.orange, 1, .5);
     panel(x, y + 89, w, 3 * 16 + 7);
     menu([{ t: 'TRY AGAIN', go: retry }, { t: 'HANGAR', v: '$' + num(save.cash), go: () => { back = 'title'; shop = save.plane; load(run.n); snap(); go('hangar'); } }, { t: 'QUIT TO MENU', go: () => toTitle() }], x, y + 93, w);
   },
@@ -434,12 +473,12 @@ function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; T += dt;
   fit();
   if (press.mute) { save.sound = save.sound ? 0 : 2; snd.setMode(save.sound); store(); }
-  const inp = pollInput({ flip: save.flip, roll: save.roll, flying: mode === 'fly', rate: plane().rr, dt });
+  const inp = pollInput({ flip: save.flip, roll: save.roll, flying: mode === 'fly', easy: save.easy, rate: plane().rr, dt });
 
   const flying = mode === 'fly' || mode === 'clear' || mode === 'over';
   if (flying) {
     const n = Math.ceil(dt / .009); // substeps keep fast planes from skipping thin obstacles
-    for (let i = 0; i < n; i++) F.step(dt / n, inp);
+    for (let i = 0; i < n; i++) { F.step(dt / n, inp); inp.loop = false; }
     head += L.curve(F.s) * F.d[2] * F.v * dt * 2;
     spin += dt * (14 + F.v * .25);
     if (mode === 'fly') {
@@ -453,7 +492,7 @@ function frame(now) {
   if (mode === 'title') { const wide = wideView(); camOrbit(0, PARK_Y + (wide ? .4 : -1.2), PARK_S, 2.45 + Math.sin(T * .16) * .45, (wide ? 16 : 19) + near, 5.2, wide ? .3 : 0); }
   else if (mode === 'hangar') { const wide = wideView(); camOrbit(0, PARK_Y + (wide ? .2 : -3), PARK_S, T * .45, (wide ? 14 : 17) + near, 6, wide ? .3 : 0); }
   else if (mode === 'clear') camOrbit(F.x, F.y, F.s, 2.6 + tally.t * .25, 17 + near * 2, 3.4, wideView() ? near ? .38 : .32 : 0);
-  else if (mode !== 'pause') camChase(dt);
+  else if (mode !== 'pause') camFly(dt);
   if (mode !== 'pause') blendCam(dt, mode === 'fly' ? 1.7 : 1);
   shake = Math.max(0, shake - dt * 1.8);
   const q = calm.matches ? 0 : shake * shake * 1.3;
