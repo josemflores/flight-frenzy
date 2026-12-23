@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flight Frenzy</title>
+<meta name="claude:search" content="Flight Frenzy is a retro 16-bit style stunt flying arcade game made of stacked sprites. Steer a small propeller plane through rings on endless randomly generated courses, chain barrel rolls, loops and knife-edge passes for high scores, and buy better planes in the hangar.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#141230">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%23f48028' d='M0 3h8v1H0zM3 1h2v6H3zM2 6h4v1H2z'/%3E%3C/svg%3E">
+<style>
+html,body{margin:0;height:100%;background:#141230;overflow:hidden;color:#f8ecc8;font:16px/1.5 ui-monospace,Menlo,Consolas,monospace}
+canvas{position:absolute;left:0;top:0;image-rendering:pixelated;touch-action:none;outline:0}
+#msg{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Flight Frenzy, a stunt plane arcade game played with the keyboard"></canvas>
+<div id="msg" role="status">Warming up the engine</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

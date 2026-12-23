@@ -1,0 +1,14 @@
+{
+  "name": "flight-frenzy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "esbuild --servedir=. --serve=8000",
+    "build": "node build.mjs",
+    "test": "node test/tricks.mjs && node test/bot.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
