@@ -50,23 +50,38 @@ export function capture() { try { el.requestPointerLock?.()?.catch?.(() => {}); 
 export function release() { if (document.pointerLockElement) { letGo = true; document.exitPointerLock(); } }
 
 const k = (a, b) => (down.has(a) || down.has(b) ? 1 : 0);
-export function pollInput(flipY) {
-  inp.pitch = k('ArrowUp', 'KeyW') - k('ArrowDown', 'KeyS');
-  inp.yaw = k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA');
-  inp.roll = k('KeyE', 'Period') - k('KeyQ', 'Comma');
+/** What rolls the plane. W/S and A/D are always pitch and yaw; the mouse and arrows share out the rest. */
+export const ROLL = { ARROWS: 0, MOUSE: 1, QE: 2 };
+const SWIPE = .009, MAX_SWIPE = 4; // radians of roll per pixel, and how far a flick may run ahead of the plane
+const ARROW_LOOK = 480;            // camera speed on the arrow keys, in mouse pixels per second
+let swipe = 0;
+/** `rate` is the plane's roll rate: a swipe rolls the plane by an angle, as fast as that plane can. */
+export function pollInput({ flip = false, roll = ROLL.ARROWS, flying = false, rate = 3, dt = .016 } = {}) {
+  const ax = k('ArrowRight') - k('ArrowLeft'), ay = k('ArrowUp') - k('ArrowDown');
+  const mouseRoll = roll === ROLL.MOUSE;
+  inp.pitch = k('KeyW') - k('KeyS'); inp.yaw = k('KeyD') - k('KeyA'); inp.roll = 0;
+  if (!mouseRoll) inp.pitch = inp.pitch || ay;
+  if (roll === ROLL.ARROWS) inp.roll = ax;
+  if (roll === ROLL.QE) { inp.yaw = inp.yaw || ax; inp.roll = k('KeyE', 'Period') - k('KeyQ', 'Comma'); }
+  if (mouseRoll && flying) {
+    swipe = Math.max(-MAX_SWIPE, Math.min(MAX_SWIPE, swipe + look.dx * SWIPE));
+    if (Math.abs(swipe) < .01) swipe = 0;
+    inp.roll = Math.max(-1, Math.min(1, swipe * 8 / rate)); swipe -= inp.roll * rate * dt;
+    look.dx = ax * ARROW_LOOK * dt; look.dy = -ay * ARROW_LOOK * dt; // the camera moves to the arrow keys
+  } else swipe = 0;
   inp.boost = !!k('ShiftLeft', 'ShiftRight');
-  inp.brake = !!k('Space', 'Space');
-  if (flipY) inp.pitch = -inp.pitch;
+  inp.brake = !!k('Space');
+  if (flip) inp.pitch = -inp.pitch;
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const g of pads) {
     if (!g || !g.connected) continue;
-    const b = i => g.buttons[i] && g.buttons[i].value > .4 ? 1 : 0, ax = i => { const v = g.axes[i] || 0, a = Math.abs(v); return a > .12 ? Math.sign(v) * ((a - .12) / .88) ** 1.5 : 0; };
-    const n = { up: b(12) || ax(1) < -.5, down: b(13) || ax(1) > .5, left: b(14) || ax(0) < -.5, right: b(15) || ax(0) > .5, ok: b(0), back: b(1), pause: b(9), view: b(11) };
+    const b = i => g.buttons[i] && g.buttons[i].value > .4 ? 1 : 0, st = i => { const v = g.axes[i] || 0, a = Math.abs(v); return a > .12 ? Math.sign(v) * ((a - .12) / .88) ** 1.5 : 0; };
+    const n = { up: b(12) || st(1) < -.5, down: b(13) || st(1) > .5, left: b(14) || st(0) < -.5, right: b(15) || st(0) > .5, ok: b(0), back: b(1), pause: b(9), view: b(11) };
     for (const q in n) { if (n[q] && !pad0[q]) press[q] = 1; }
     pad0 = n;
-    inp.yaw = inp.yaw || ax(0); inp.pitch = inp.pitch || (flipY ? ax(1) : -ax(1));
+    inp.yaw = inp.yaw || st(0); inp.pitch = inp.pitch || (flip ? st(1) : -st(1));
     inp.roll = inp.roll || b(5) - b(4); inp.boost = inp.boost || !!b(7); inp.brake = inp.brake || !!b(6);
-    look.dx += ax(2) * 16; look.dy += ax(3) * 12;
+    look.dx += st(2) * 16; look.dy += st(3) * 12;
     break;
   }
   return inp;

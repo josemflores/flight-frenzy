@@ -5,7 +5,7 @@ import { M, LOGO } from './models.js';
 import { makeLevel, clamp, lerp, smooth, RUNWAY_END } from './level.js';
 import { Flight, medals, CHAIN_TIME } from './sim.js';
 import { PLANES } from './planes.js';
-import { initInput, pollInput, endFrame, press, mouse, look, capture, release } from './input.js';
+import { initInput, pollInput, endFrame, press, mouse, look, capture, release, ROLL } from './input.js';
 import { ui, C, text, width, rect, panel, bar, menu, num } from './ui.js';
 import { spawn, burst, stepFx, clearFx } from './fx.js';
 import { save, store } from './save.js';
@@ -106,7 +106,7 @@ function onFx(e, a) {
     case 'trick': if (a.name) { pop(a.name + '!', '+' + num(a.pts), F.zone ? C.green : C.white); snd.sfx('trick'); } break;
     case 'bank': if (a.p >= 500) { toast = { t: '+' + num(a.p), a: 0 }; snd.sfx('bank'); } break;
     case 'miss': snd.sfx('miss'); break;
-    case 'rotate': banner = { a: `TAP ${save.flip ? 'DOWN' : 'UP'} TO LIFT OFF`, t: 0, hint: 1 }; break;
+    case 'rotate': banner = { a: `TAP ${save.flip ? 'S' : 'W'} TO LIFT OFF`, t: 0, hint: 1 }; break;
     case 'stall': snd.sfx('no'); break;
     case 'scrape': {
       const tree = a === 'pine' || a === 'oak', c = a === 'water' ? [0x4c98dc, 0xa8e0f4, 0xffffff] : tree ? [0x2c7838, 0x58b048, 0x98d858] : a === 'ground' ? [0xd0ba80, 0x98d858, 0xffffff] : [0xfcd040, 0xf4f4ec, 0x9098a8];
@@ -115,7 +115,7 @@ function onFx(e, a) {
     case 'touch': burst(8, F.x, F.y - 1.6, F.s, 6, .5, .5, [0xd0ba80, 0xffffff], F.v * .8); snd.sfx('move'); break;
     case 'reset': flash = [1, 1, 1, 1]; resetEye(); banner = { a: 'BACK ON COURSE', t: 0, hint: 1 }; break;
     case 'zone': if (a) snd.sfx('zone'); break;
-    case 'hint': banner = { a, t: 0, hint: 1 }; break;
+    case 'hint': banner = { a: a.replace('{ROLL}', ['HOLD ^ OR _ ARROW TO ROLL', 'SWIPE THE MOUSE SIDEWAYS TO ROLL', 'HOLD Q OR E TO ROLL'][save.roll]), t: 0, hint: 1 }; break;
     case 'crash':
       shake = 1; flash = [1, .9, .7, .5]; snd.sfx('crash');
       burst(46, F.x, F.y, F.s, 22, .9, 1.1, a.k === 'water' ? [0x4c98dc, 0xa8e0f4, 0xffffff] : [0xf48028, 0xfcd040, 0xf4f4ec, 0x50566c], F.v * .5);
@@ -309,13 +309,16 @@ function popups(dt) {
     }
   }
 }
-const keyRows = () => [
-  ['W / S', `PITCH: NOSE ${save.flip ? 'DOWN / UP' : 'UP / DOWN'}  (OR UP, DOWN)`],
-  ['A / D', 'YAW: TURN LEFT / RIGHT  (OR ARROWS)'],
-  ['Q / E', 'ROLL: HOLD TO GO ALL THE WAY ROUND'],
-  ['SHIFT / SPACE', 'BOOST / AIR BRAKE'],
-  ['MOUSE', 'LOOK AROUND, WHEEL ZOOMS, C RESETS'],
-];
+const keyRows = () => {
+  const nose = `PITCH: NOSE ${save.flip ? 'DOWN / UP' : 'UP / DOWN'}`, round = 'ROLL: HOLD TO GO ALL THE WAY ROUND', cam = 'LOOK AROUND, WHEEL ZOOMS, C RESETS', m = save.roll === ROLL.MOUSE;
+  return [
+    ['W / S', nose + (m ? '' : '  (OR UP, DOWN)')],
+    ['A / D', 'YAW: TURN LEFT / RIGHT' + (save.roll === ROLL.QE ? '  (OR ARROWS)' : '')],
+    m ? ['MOUSE', 'ROLL: SWIPE LEFT / RIGHT'] : save.roll === ROLL.QE ? ['Q / E', round] : ['ARROWS ^ _', round],
+    ['SHIFT / SPACE', 'BOOST / AIR BRAKE'],
+    [m ? 'ARROWS' : 'MOUSE', cam],
+  ];
+};
 function keyHelp(x, y, w) {
   const K = keyRows();
   panel(x, y, w, K.length * 11 + 9);
@@ -323,20 +326,21 @@ function keyHelp(x, y, w) {
 }
 const SOUND = ['ON', 'NO MUSIC', 'OFF'];
 const soundItem = () => ({ t: 'SOUND', v: SOUND[save.sound], adj: 1, go: d => { save.sound = (save.sound + d + 3) % 3; snd.setMode(save.sound); store(); } });
-const viewItem = () => ({ t: 'MOUSE VIEW', v: save.free ? 'STAYS PUT' : 'RETURNS', adj: 1, go: () => { save.free = !save.free; store(); } });
-const flipItem = () => ({ t: 'UP KEY', v: save.flip ? 'DIVES' : 'CLIMBS', adj: 1, go: () => { save.flip = !save.flip; store(); } });
+const viewItem = () => ({ t: 'CAMERA', v: save.free ? 'STAYS PUT' : 'RETURNS', adj: 1, go: () => { save.free = !save.free; store(); } });
+const rollItem = () => ({ t: 'ROLL WITH', v: ['ARROWS', 'MOUSE', 'Q / E'][save.roll], adj: 1, go: d => { save.roll = (save.roll + d + 3) % 3; store(); } });
+const flipItem = () => ({ t: 'W KEY', v: save.flip ? 'DIVES' : 'CLIMBS', adj: 1, go: () => { save.flip = !save.flip; store(); } });
 
 const screens = {
   title() {
     const { W, H } = R, wide = wideView(), w = 158, x = wide ? 14 : W / 2 - w / 2, y = Math.round(Math.min(H * .41, H - 142));
-    panel(x, y, w, 5 * 16 + 7);
+    panel(x, y, w, 6 * 16 + 7);
     menu([
       { t: 'FLY', go: takeOff },
       { t: 'LEVEL', v: String(run.n), adj: 1, go: d => load((run.n - 1 + d + save.max) % save.max + 1) },
       { t: 'HANGAR', v: '$' + num(save.cash), go: () => { back = 'title'; shop = save.plane; snap(); go('hangar'); } },
-      soundItem(), flipItem(),
+      rollItem(), flipItem(), soundItem(),
     ], x, y + 4, w);
-    const by = y + 5 * 16 + 14;
+    const by = y + 6 * 16 + 14;
     text('BEST ' + num(save.best), x + 4, by, C.gold);
     text('ARROWS + ENTER, OR MOUSE', x + 4, by + 12, C.cream, 1, 0, 0);
     if (W > 560) text(plane().name, W - 12, H - 16, C.cream, 1, 1);
@@ -369,12 +373,12 @@ const screens = {
     if (press.pause || press.unlock) { go('pause'); release(); snd.engine(false); }
   },
   pause() {
-    const { W, H } = R, w = 170, x = W / 2 - w / 2, y = H / 2 - 88;
+    const { W, H } = R, w = 170, x = W / 2 - w / 2, y = Math.round(H / 2 - 88);
     hud(); rect(0, 0, W, H, C.ink, .45);
     text('PAUSED', W / 2, y - 20, C.gold, 2, .5);
-    panel(x, y, w, 6 * 16 + 7);
-    menu([{ t: 'RESUME', go: resume }, { t: 'RESTART LEVEL', go: retry }, soundItem(), flipItem(), viewItem(), { t: 'QUIT TO MENU', go: () => toTitle() }], x, y + 4, w);
-    const k = Math.min(312, W - 16); keyHelp(W / 2 - k / 2, y + 112, k);
+    panel(x, y, w, 7 * 16 + 7);
+    menu([{ t: 'RESUME', go: resume }, { t: 'RESTART LEVEL', go: retry }, rollItem(), flipItem(), viewItem(), soundItem(), { t: 'QUIT TO MENU', go: () => toTitle() }], x, y + 4, w);
+    const k = Math.min(312, W - 16); keyHelp(W / 2 - k / 2, y + 126, k);
     if (press.pause) resume();
   },
   clear(dt) {
@@ -430,7 +434,7 @@ function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; T += dt;
   fit();
   if (press.mute) { save.sound = save.sound ? 0 : 2; snd.setMode(save.sound); store(); }
-  const inp = pollInput(save.flip);
+  const inp = pollInput({ flip: save.flip, roll: save.roll, flying: mode === 'fly', rate: plane().rr, dt });
 
   const flying = mode === 'fly' || mode === 'clear' || mode === 'over';
   if (flying) {

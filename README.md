@@ -4,7 +4,7 @@ A sprite-stacked, 16-bit style stunt flying game for the browser. Fly a tired li
 rings, chain tricks for score, cash in at the hangar, and see how many random courses you survive.
 
 No engine, no image files, no audio files: art, sound and levels are all generated in code.
-The whole game is one HTML file of about 84 KB (37 KB gzipped).
+The whole game is one HTML file of about 85 KB (37 KB gzipped).
 
 ## Play
 
@@ -12,15 +12,23 @@ Open `dist/index.html` in a desktop browser (WebGL 2: any current Chrome, Edge, 
 
 | Key | Does |
 | --- | --- |
-| W / S (Up / Down) | Pitch: nose up / nose down. "Up key" in the menu swaps them |
-| A / D (Left / Right) | Yaw: turn left / right |
-| Q / E | Roll left / right. Hold to go all the way round |
+| W / S | Pitch: nose up / nose down. "W key" in the menu swaps them |
+| A / D | Yaw: turn left / right |
+| Left / Right arrows | Roll. Hold to go all the way round. Up / Down also pitch |
 | Shift / Space | Boost / air brake |
 | Mouse | Look around. Wheel zooms, C puts the view back behind the plane |
 | P / Esc, M | Pause, mute |
 
-The view drifts back by itself after a moment; hold a mouse button to keep it. "Mouse view" in
+The view drifts back by itself after a moment; hold a mouse button to keep it. "Camera" in
 the pause menu makes it stay put. Gamepads work too: left stick is pitch and yaw, right stick looks, LB/RB roll, RT boost, LT brake.
+
+"Roll with", in the main and pause menus, changes what rolls the plane:
+
+| Roll with | Rolls the plane | Looks around |
+| --- | --- | --- |
+| Arrows (default) | Left / Right arrows | Mouse |
+| Mouse | Swiping left / right: the further you swipe, the further it rolls | Arrow keys |
+| Q / E | Q and E | Mouse |
 
 **Flying.** Pitch, yaw and roll are separate: each pair of keys turns the plane about one axis and nothing else.
 There are no trick buttons. The game watches the path you actually fly and names what it sees: aileron, barrel
@@ -41,7 +49,7 @@ Green rings refill boost, blue rings sit in narrow gates, pink rings move.
 ```bash
 npm install
 npm run dev     # http://localhost:8000, plain ES modules, no build step needed
-npm test        # hand-flown trick checks, then a keyboard-only pilot flies 480 random courses
+npm test        # control and trick checks, then a keyboard-only pilot flies 480 random courses
 npm run build   # writes dist/index.html (generated: do not edit by hand)
 ```
 
