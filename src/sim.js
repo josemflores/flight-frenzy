@@ -19,8 +19,12 @@ const LOST_X = 90, LOST_Y = 150, LOST_TIME = 7;
 
 export const TRICK_PTS = {
   roll: 250, barrel: 400, dbl: 600, tpl: 1100, loop: 800, outside: 1500, cork: 2200,
-  immel: 600, split: 600, touch: 500, near: 200, style: 150,
+  immel: 600, split: 600, touch: 500, near: 200, pose: 500,
 };
+const POSE_TOL = .66;  // how far off the shown attitude still counts (radians), and what earns a bonus
+const POSE_SHARP = .26;
+// Free tricks go stale by family: each repeat is worth half the last. Matching a ring freshens them up.
+const FAMILY = { roll: 'spin', barrel: 'spin', dbl: 'spin', tpl: 'spin', loop: 'loop', outside: 'loop', cork: 'loop', immel: 'loop', split: 'loop', touch: 'touch', INVERTED: 'hold', 'KNIFE EDGE': 'hold', 'LOW PASS': 'low' };
 // Scenery is solid too: [radius, height] in metres.
 const SOLID = { pine: [2, 10.5], oak: [3, 8.5], house: [5, 9], silo: [3, 15], ctower: [4.2, 20], shed: [12.5, 12], stand: [7, 7] };
 
@@ -40,8 +44,8 @@ export class Flight {
     this.boost = .35; this.boosting = false;
     this.hull = hull; this.inv = 0;
     this.ri = 0; this.hi = 0; this.far = this.s;
-    this.score = 0; this.base = 0; this.mult = 0; this.ct = 0; this.last = ''; this.used = {};
-    this.st = { hit: 0, perfect: 0, tricks: 0, best: 0, near: 0 };
+    this.score = 0; this.base = 0; this.mult = 0; this.ct = 0; this.last = ''; this.used = {}; this.stale = {}; this.turn = 0; this.owed = 0;
+    this.st = { hit: 0, perfect: 0, poses: 0, tricks: 0, best: 0, near: 0 };
     this.zone = false;
     this.resetSpotter();
   }
@@ -51,24 +55,28 @@ export class Flight {
   floor(x = this.x, s = this.s) { return ground(this.L, x, s); }
 
   // ---- scoring -------------------------------------------------------------------------
-  // Rings and tricks build one chain. Only running out of time without completing anything ends
+  // Rings and tricks build one chain. Only running out of time without completing anything new ends
   // it, and the clock stands still while a trick is in progress. Crashing burns it.
+  // Matching the attitude shown in a ring is what pays: free tricks are a garnish that goes stale.
   add(kind, name, pts, m = 1) {
-    const seen = this.used[kind] = (this.used[kind] || 0) + 1;
-    const ring = kind === 'ring';
-    if (!ring) {
-      pts *= clamp(this.L.speed / 50, 1, 2.5) * (this.boosting ? 1.25 : 1) / (1 + (seen - 1) * .2);
-      if (this.zone) pts *= 2;
-      this.st.tricks++;
-      if (kind === this.last) m = 0; // variety grows the multiplier
+    const old = this.worn(kind), speed = clamp(this.L.speed / 50, 1, 2.5), ring = kind === 'ring' || kind === 'pose';
+    if (kind === 'near') { const n = this.used.near = (this.used.near || 0) + 1; pts *= speed / (1 + (n - 1) * .2); }
+    else if (kind === 'pose') { pts *= speed; this.last = ''; }
+    else if (!ring) {
+      pts *= speed * (this.boosting ? 1.25 : 1) * .5 ** old * (this.easy ? .35 : 1); // one button, one trick: worth less
+      if (old || kind === this.last) m = 0; // only something new raises the multiplier
       this.last = kind;
-      this.boost = Math.min(this.p.bst, this.boost + .2);
     }
+    if (!ring) { if (this.zone) pts *= 2; if (old < 2) this.st.tricks++; this.boost = Math.min(this.p.bst, this.boost + .2 * .5 ** old); }
     pts = Math.round(pts / 10) * 10;
     this.base += pts; this.mult = clamp(this.mult + m, 1, 30);
-    this.ct = CHAIN_TIME; this.busyT = 0;
-    if (name) this.fx('trick', { name, pts });
+    if (old < 2) { this.ct = CHAIN_TIME; this.busyT = 0; this.owed = 0; }
+    if (name) this.fx('trick', { name, pts, stale: old, pose: kind === 'pose' });
   }
+  /** How worn out is this free trick? Counts the repeat. */
+  worn(kind) { const f = FAMILY[kind]; if (!f) return 0; const n = this.stale[f] || 0; this.stale[f] = Math.min(5, n + 1); return n; }
+  fresh(f) { return (this.stale[f] || 0) < 2; }
+  freshen(n) { for (const f in this.stale) this.stale[f] = Math.max(0, this.stale[f] - n); }
   bank() {
     if (!this.base) return;
     const p = Math.round(this.base) * this.mult;
@@ -102,7 +110,7 @@ export class Flight {
     if (this.phase === 'fly') {
       if (!this.grounded && this.rec <= 0) this.touch();
       if (this.phase !== 'fly') return;
-      this.rings(px, py, ps); this.hazards();
+      this.rings(px, py, ps, dt); this.hazards();
       if (this.phase !== 'fly') return;
       if (this.rec <= 0) this.spot(dt);
       this.course(dt);
@@ -244,7 +252,7 @@ export class Flight {
       if (this.steps) this.loopRolls++;
       if (n === 1) this.wide < .93 ? this.add('barrel', 'BARREL ROLL', TRICK_PTS.barrel) : this.add('roll', 'AILERON ROLL', TRICK_PTS.roll);
       else if (n === 2) this.add('dbl', 'DOUBLE ROLL', TRICK_PTS.dbl);
-      else this.add('tpl', n === 3 ? 'TRIPLE ROLL' : n + 'X ROLL', TRICK_PTS.tpl);
+      else this.add('tpl', n === 3 ? 'TRIPLE ROLL' : n + 'X ROLL', TRICK_PTS.tpl * .5 ** (n - 3)); // spinning on and on is worth less and less
       this.wide = 1; this.r0 = null;
     }
 
@@ -277,7 +285,7 @@ export class Flight {
 
     // Something in the works? Then the chain clock waits for it (but not forever).
     const rolling = Math.abs(this.roll) > .9 && Math.abs(this.P) > .7, looping = this.steps !== 0 || this.gate === 1 || this.gate === 3 || (Math.abs(fy) > .4 && Math.abs(this.Q) > .6);
-    this.busy = rolling || looping || this.hold > .35;
+    this.busy = (rolling && this.fresh('spin')) || looping || (this.hold > .35 && this.fresh('hold')); // worn-out tricks do not stop the clock
     if (this.busy) this.busyT += dt; else this.busyT = Math.max(0, this.busyT - dt);
     const arc = this.steps ? (Math.abs(this.steps) + clamp(Math.abs(this.pitched) / 1.57, 0, .95)) / 4 : 0;
     this.prog = arc > .2 ? ['LOOP', arc] : rolling ? ['ROLL', (Math.abs(this.roll) % TAU) / TAU] : null;
@@ -294,30 +302,36 @@ export class Flight {
     this.gap0 = 0;
     if (!k) return;
     this.hold += dt;
-    if (this.hold > .3) this.holdP += dt * (k === 'LOW PASS' ? 170 : 300) * clamp(this.L.speed / 50, 1, 2.5) * (this.zone ? 2 : 1) / (1 + this.hold * .3);
+    if (this.hold > .3) this.holdP += dt * (k === 'LOW PASS' ? 170 : 300) * clamp(this.L.speed / 50, 1, 2.5) / (1 + this.hold * .3);
   }
   endHold() {
     if (this.holdK && this.hold > .7) {
-      const pts = Math.round(this.holdP / 10) * 10, long = this.hold > 2;
-      this.st.tricks++;
-      this.base += pts; this.mult = clamp(this.mult + (this.last !== this.holdK ? 1 : 0), 1, 30); this.last = this.holdK; this.ct = CHAIN_TIME; this.busyT = 0;
-      this.boost = Math.min(this.p.bst, this.boost + (long ? .25 : .12));
-      this.fx('trick', { name: (long ? 'LONG ' : '') + this.holdK, pts });
+      this.add(this.holdK, (this.hold > 2 ? 'LONG ' : '') + this.holdK, this.holdP / clamp(this.L.speed / 50, 1, 2.5));
     }
     this.hold = 0; this.holdP = 0; this.holdK = '';
   }
   clock(dt) {
     const z = this.L.zones.some(z => this.s > z.a && this.s < z.b);
-    if (z !== this.zone) { this.zone = z; this.fx('zone', z); }
-    if (!this.base || (this.busy && this.busyT < 8)) return;
+    if (z !== this.zone) { this.zone = z; if (z) this.freshen(2); this.fx('zone', z); }
+    if (!this.base) return;
+    // Never cut off mid-trick. But a loop flown for the third time only borrows the time it takes.
+    if (this.busy && this.busyT < 8) { if (!this.fresh('loop')) this.owed += dt; return; }
+    this.ct -= this.owed; this.owed = 0;
     if ((this.ct -= dt) <= 0) this.bank();
   }
 
   // ---- course --------------------------------------------------------------------------
   rx(g) { return g.x + (g.ax ? g.ax * Math.sin(this.t * g.w + g.ph) : 0); }
   ry(g) { return g.y + (g.ay ? g.ay * Math.sin(this.t * g.w + g.ph) : 0); }
-  rings(px, py, ps) {
+  /** Angle between the wings and the attitude a ring shows; a nose far off the horizon counts against it. */
+  offPose(p) { return Math.acos(clamp(this.B[3] * Math.sin(p) + this.B[4] * Math.cos(p), -1, 1)); }
+  /** In the attitude shown, and holding it rather than spinning through it. */
+  matches(p) { return this.offPose(p) < POSE_TOL && Math.abs(this.turn) < 2; }
+  /** The next ring that shows an attitude, if it is the one coming up. */
+  get target() { const g = this.L.rings[this.ri]; return g && g.pose !== null && g.pose !== undefined ? g : null; }
+  rings(px, py, ps, dt) {
     const R = this.L.rings;
+    this.turn += (clamp(this.P, -5, 5) - this.turn) * (1 - Math.exp(-dt / .15)); // smoothed: a correcting tap is fine, spinning is not
     for (let i = this.ri; i < R.length && R[i].s < this.s + 12; i++) {
       const g = R[i];
       if (g.st) continue;
@@ -325,12 +339,18 @@ export class Flight {
         const f = (g.s - ps) / (this.s - ps || 1), d = Math.hypot(lerp(px, this.x, f) - this.rx(g), lerp(py, this.y, f) - this.ry(g));
         if (d < g.r + .4) {
           g.st = 1; this.st.hit++;
-          const perfect = d < g.r * .33;
+          const perfect = d < g.r * .33, posed = g.pose !== null && g.pose !== undefined, off = posed ? this.offPose(g.pose) : 0, match = posed && this.matches(g.pose);
           if (perfect) this.st.perfect++;
-          this.boost = Math.min(this.p.bst, this.boost + (g.k === 3 ? .45 : .07));
-          this.add('ring', '', perfect ? 200 : 100);
-          this.fx('ring', { g, perfect, m: this.mult });
-          if (this.busy) this.add('style', Math.abs(this.sinBank) > .85 ? 'KNIFE RING' : 'STYLE RING', TRICK_PTS.style);
+          this.boost = Math.min(this.p.bst, this.boost + (g.k === 3 || match ? .45 : .07));
+          // The wrong attitude still counts as a ring, but earns next to nothing.
+          if (!posed) this.add('ring', '', perfect ? 200 : 100);
+          else if (!match) this.add('ring', '', 50, 0);
+          else {
+            const sharp = off < POSE_SHARP;
+            this.st.poses++; this.freshen(1);
+            this.add('pose', (sharp ? 'PERFECT ' : '') + (g.pose === Math.PI ? 'INVERTED' : 'KNIFE EDGE'), TRICK_PTS.pose + (sharp ? 200 : 0) + (perfect ? 100 : 0), 2);
+          }
+          this.fx('ring', { g, perfect, m: this.mult, posed, match });
         }
       }
       // A ring is only gone once it is well behind: loop back round and you can still have it.
@@ -437,8 +457,9 @@ export class Flight {
 }
 const T = new Float64Array(9);
 
-/** Medal lines scale with how many rings the course has. */
+/** Medal lines scale with how many rings and silhouettes the course has. */
 export function medals(L) {
-  const k = L.rings.length, gold = Math.round(100 * k * k * 1.3 * (1 - L.d * .55) / 500) * 500;
-  return [Math.round(gold * .22 / 100) * 100, Math.round(gold * .5 / 100) * 100, gold];
+  const k = L.rings.length, p = L.rings.filter(g => g.pose !== null).length;
+  const full = (k * 130 + p * 600 * clamp(L.speed / 50, 1, 2.5)) * Math.min(30, k + p); // about what a clean run with every silhouette matched is worth
+  return [.1, .28, .5].map(m => Math.round(full * m / 100) * 100);
 }

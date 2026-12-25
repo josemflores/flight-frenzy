@@ -17,7 +17,7 @@ export const smooth = (a, b, v) => { v = clamp((v - a) / (b - a), 0, 1); return 
 
 export const BOUND_X = 30, MIN_Y = 2.6, MAX_Y = 42;
 export const RUNWAY_END = 300;
-const CELL = 40;
+const CELL = 40, HALF = Math.PI / 2;
 
 const NAME_A = ['DUSTY', 'WINDY', 'CLOVER', 'MAPLE', 'COPPER', 'PRAIRIE', 'SUNNY', 'WILLOW', 'THUNDER', 'EAGLE', 'HARVEST', 'JUNIPER', 'RUSTY', 'SILVER'];
 const NAME_B = ['CREEK', 'HOLLOW', 'RIDGE', 'FIELDS', 'BEND', 'VALLEY', 'ACRES', 'CROSSING', 'MEADOW', 'FORK', 'SPRINGS', 'FLATS'];
@@ -54,14 +54,26 @@ export function makeLevel(n, seed, planeSpeed = 1) {
   let s = RUNWAY_END, x = 0, y = 15;
   const reach = lerp(7, 17, d); // sideways m/s a ring may demand of the pilot
   const lim = R => BOUND_X - R * .5;
+  // Some rings show a plane silhouette: fly through at that bank (radians, + = right wing down) to
+  // score big. They come every few rings, never drift, and get extra room before and after.
+  const POSES = n > 1 ? [HALF, -HALF, Math.PI] : [HALF, -HALF];
+  let due = 2, room = 1;
+  const posed = o => {
+    if (o.k === 1) return POSES[r() < .5 ? 0 : 1];                 // narrow gates always want knife edge
+    if (--due > 0 || o.plain || o.k) return null;                  // `plain` rings are too close together or too near something
+    due = 2 + Math.floor(r() * lerp(1.8, 1.4, d));
+    return pick(POSES);
+  };
   const ring = (nx, ny, t = 1, o = {}) => {
-    const dt = T.gap * t, R = (o.r || 1) * T.ring;
-    const mx = reach * dt, my = reach * .7 * dt;
+    const pose = posed(o), base = T.gap * t, R = (o.r || 1) * T.ring;
+    const mx = reach * base, my = reach * .7 * base; // the extra room is for rolling, not for wandering further
+    const dt = Math.max(base * room, pose === null ? 0 : base + (pose === Math.PI ? lerp(1.5, 1, d) : lerp(.9, .5, d))); // less of it on later levels
+    room = pose === null ? 1 : lerp(1.35, 1.1, d);
     s += speed * dt;
     x = clamp(clamp(nx, x - mx, x + mx), -lim(R), lim(R));
-    y = clamp(clamp(ny, y - my, y + my), Math.max(R * .72, 5), 34);
-    const g = { s, x, y, r: R, k: o.k || 0, ax: 0, ay: 0, w: 0, ph: 0, st: 0, t: 0 };
-    if (!o.fixed && n > 4 && r() < d * .45) { // drifting ring
+    y = clamp(clamp(ny, y - my, y + my), Math.max(R * .72, pose === null ? 5 : 8), 34);
+    const g = { s, x, y, r: R, pose, k: o.k || (pose === null ? 0 : 4), ax: 0, ay: 0, w: 0, ph: 0, st: 0, t: 0 };
+    if (!o.fixed && pose === null && n > 4 && r() < d * .45) { // drifting ring
       const a = lerp(3, 7, d);
       if (r() < .6) g.ax = a; else g.ay = a * .7;
       g.w = lerp(.9, 1.7, d); g.ph = r() * 6.28; g.k = 2;
@@ -97,13 +109,13 @@ export function makeLevel(n, seed, planeSpeed = 1) {
     },
     corkscrew() {
       const k = 8, cx = clamp(x, -14, 14), cy = 18, a0 = r() * 6.28, dir = sgn(), R = lerp(8, 11.5, d);
-      ring(cx + R * Math.cos(a0), cy + R * Math.sin(a0), 1.2, { fixed: 1 });
-      for (let i = 1; i < k; i++) ring(cx + R * Math.cos(a0 + dir * i * .8), cy + R * Math.sin(a0 + dir * i * .8), .5, { fixed: 1 });
+      ring(cx + R * Math.cos(a0), cy + R * Math.sin(a0), 1.2, { fixed: 1, plain: 1 });
+      for (let i = 1; i < k; i++) ring(cx + R * Math.cos(a0 + dir * i * .8), cy + R * Math.sin(a0 + dir * i * .8), .5, { fixed: 1, plain: 1 });
     },
     treetops() {
       hint('STAY LOW FOR BONUS POINTS');
       for (let i = 0; i < 5; i++) {
-        ring(x + (r() - .5) * 18, 6, 1, { fixed: 1 });
+        ring(x + (r() - .5) * 18, 6, 1, { fixed: 1, plain: 1 });
         for (const sd of [-1, 1]) if (r() < .5 + d * .5) flank('pine', 3, .3 + r() * .5, sd).y = 0;
       }
     },
@@ -142,7 +154,7 @@ export function makeLevel(n, seed, planeSpeed = 1) {
     },
     knife() {
       const k = 1 + (d > .4) + (d > .75), gap = lerp(6.4, 4.4, smooth(3, 14, n));
-      hint(gap > 5.4 ? 'NARROW GATE' : 'TIGHT GATE - GO THROUGH ON YOUR SIDE!');
+      hint(gap > 5.4 ? 'NARROW GATE' : 'TIGHT GATE - MATCH THE PLANE!');
       for (let i = 0; i < k; i++) {
         const g = ring(x + (r() - .5) * 16, 13 + r() * 4, i ? 1.3 : 1.7, { fixed: 1, k: 1, r: .8 });
         ob('pylon', g.s, g.x - gap - 1.6, 0, { gate: 1 }); ob('pylon', g.s, g.x + gap + 1.6, 0, { gate: 1 });
@@ -192,6 +204,7 @@ export function makeLevel(n, seed, planeSpeed = 1) {
   }
   L.length = s + speed * 1.6;
   if (n === 1) L.hints.push({ s: RUNWAY_END - 60, t: '{STEER}' }, { s: RUNWAY_END + 330, t: '{ROLL}' });
+  if (n <= 3) { const g = L.rings.find(g => g.k === 4); if (g) L.hints.push({ s: g.s - speed * 3.6, t: g.pose === Math.PI ? '{INVERT}' : g.pose > 0 ? '{RIGHT}' : '{LEFT}' }); }
   L.hints.sort((a, b) => a.s - b.s);
   L.obs.sort((a, b) => a.s - b.s);
 

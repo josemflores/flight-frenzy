@@ -7,7 +7,7 @@ export const inp = { pitch: 0, yaw: 0, roll: 0, boost: false, brake: false, loop
 export const press = { up: 0, down: 0, left: 0, right: 0, ok: 0, back: 0, pause: 0, mute: 0, click: 0, view: 0, unlock: 0 };
 export const mouse = { x: -1, y: -1, moved: 0, cx: 0, cy: 0 };
 /** Camera look: movement since last frame, wheel steps, and whether a button is held. */
-export const look = { dx: 0, dy: 0, wheel: 0, held: false, locked: false };
+export const look = { dx: 0, dy: 0, wheel: 0, held: false, locked: false, side: 0 }; // side: -1 left button, 1 right
 
 const down = new Set(), hit = new Set(); // held now; pressed since the last frame, so a quick tap is never lost
 const NAV = {
@@ -30,14 +30,14 @@ export function initInput(canvas, onFirst, flying) {
     if (e.code === 'Space') loopHit = 1;
   });
   addEventListener('keyup', e => { down.delete(e.code); });
-  addEventListener('blur', () => { down.clear(); look.held = false; });
+  addEventListener('blur', () => { down.clear(); look.held = false; look.side = 0; });
   const at = e => {
     mouse.cx = e.clientX; mouse.cy = e.clientY; mouse.moved = 1;
     if (e.type === 'pointermove' && e.pointerType !== 'touch') { look.dx += e.movementX; look.dy += e.movementY; }
   };
   canvas.addEventListener('pointermove', at);
-  canvas.addEventListener('pointerdown', e => { at(e); press.click = 1; look.held = true; onFirst(); if (flying()) capture(); });
-  addEventListener('pointerup', () => { look.held = false; });
+  canvas.addEventListener('pointerdown', e => { at(e); press.click = 1; look.held = true; look.side = e.button === 2 ? 1 : e.button === 0 ? -1 : 0; onFirst(); if (flying()) capture(); });
+  addEventListener('pointerup', () => { look.held = false; look.side = 0; });
   canvas.addEventListener('wheel', e => { e.preventDefault(); look.wheel += Math.sign(e.deltaY); }, { passive: false });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   // The browser keeps Esc for itself while the mouse is captured, so losing the capture means "pause".
@@ -69,7 +69,7 @@ export function pollInput({ flip = false, roll = ROLL.ARROWS, flying = false, ea
     const max = easy ? 1 : MAX_SWIPE;
     swipe = Math.max(-max, Math.min(max, swipe + look.dx * SWIPE));
     if (Math.abs(swipe) < .01) swipe = 0;
-    if (easy) { inp.roll = Math.abs(swipe) > .35 ? Math.sign(swipe) : 0; swipe *= Math.exp(-dt * 9); } // a flick is a button press
+    if (easy) { inp.roll = look.side || (Math.abs(swipe) > .35 ? Math.sign(swipe) : 0); swipe *= Math.exp(-dt * 9); } // a flick is a button press
     else { inp.roll = Math.max(-1, Math.min(1, swipe * 8 / rate)); swipe -= inp.roll * rate * dt; }
     look.dx = ax * ARROW_LOOK * dt; look.dy = -ay * ARROW_LOOK * dt; // the camera moves to the arrow keys
   } else swipe = 0;

@@ -4,7 +4,7 @@ A sprite-stacked, 16-bit style stunt flying game for the browser. Fly a tired li
 rings, chain tricks for score, cash in at the hangar, and see how many random courses you survive.
 
 No engine, no image files, no audio files: art, sound and levels are all generated in code.
-The whole game is one HTML file of about 90 KB (39 KB gzipped).
+The whole game is one HTML file of about 93 KB (40 KB gzipped).
 
 ## Play
 
@@ -54,17 +54,23 @@ and go, near misses.
 A steep dive into the ground or flying squarely into something costs a heart and the chain. Two hearts come back
 after each level.
 
+**Matching rings.** About a third of the rings are purple (or blue, in narrow gates) and show the outline of a plane: on
+its left or right side, or upside down from level 2. Fly through at that angle and you get the big points. The outline turns green
+when your angle counts, and the dial at the bottom right shows the same target. Within about 40 degrees is enough,
+within 15 is a PERFECT. The wings have to be held there: spinning through does not count.
+
 **Scoring.** Rings and tricks build a chain, `points x multiplier`. The bar under it runs down only while you are not
 doing a trick, and waits while one is in progress. When it runs out the chain is banked. A missed ring does
-not end it; a crash loses it. Speed raises trick value, repeats lower it, and variety grows the multiplier.
-Green rings refill boost, blue rings sit in narrow gates, pink rings move.
+not end it; a crash loses it. Free tricks are a bonus, not a living: each repeat of the same kind pays half as much, and
+from the third on it no longer feeds the bar or the multiplier. Matching a ring or entering a stunt zone freshens them up again.
+Medals depend on how many rings and outlines the course has. Green rings refill boost, pink rings move.
 
 ## Develop
 
 ```bash
 npm install
 npm run dev     # http://localhost:8000, plain ES modules, no build step needed
-npm test        # control and trick checks, then keyboard-only pilots fly 960 random courses
+npm test        # control and trick checks, then keyboard-only pilots fly 1,920 random courses
 npm run build   # writes dist/index.html (generated: do not edit by hand)
 ```
 

@@ -29,7 +29,7 @@ const SKIES = [
 // Models are lit from over the camera's shoulder so the side we see is always the bright one.
 const KEY = (l => l.map(v => v / Math.hypot(...l)))([-.45, .75, -.5]);
 const SUN = [...KEY];
-const RING = [[1, .8, .2], [.35, .72, 1], [1, .45, .62], [.45, 1, .55]];
+const RING = [[1, .8, .2], [.35, .72, 1], [1, .45, .62], [.45, 1, .55], [.78, .5, 1]];
 const BALLOON = [[.95, .3, .28], [.25, .55, .95], [1, .75, .2], [.6, .35, .85], [.2, .75, .55]];
 const PARK_Y = 1.75, PARK_S = 20;
 
@@ -79,7 +79,7 @@ function retry() { load(run.n, L.seed); takeOff(); }
 function finish() {
   release();
   const m = medals(L), sc = F.score, k = m.filter(v => sc >= v).length, st = F.st;
-  const cash = st.hit * 10 + st.perfect * 5 + st.tricks * 8 + Math.round([0, 100, 250, 600][k] * (1 + (run.n - 1) * .15) / 10) * 10;
+  const cash = st.hit * 10 + st.perfect * 5 + st.poses * 25 + st.tricks * 4 + Math.round([0, 100, 250, 600][k] * (1 + (run.n - 1) * .15) / 10) * 10;
   run.total += sc; F.score = 0;
   save.cash += cash; save.max = Math.max(save.max, run.n + 1);
   const rec = run.total > save[bestKey()]; if (rec) save[bestKey()] = run.total;
@@ -98,16 +98,26 @@ function gameOver() {
 
 // ---------------------------------------------------------------- simulation events -> juice
 function pop(t, sub, col) { pops.unshift({ t, sub, col, a: 0 }); if (pops.length > 3) pops.pop(); }
+let toldStale = 0;
+const matchHint = w => {
+  const i = w === 'RIGHT' ? 1 : 0;
+  return (w === 'INVERT' ? (save.easy ? 'HOLD F' : 'ROLL UPSIDE DOWN')
+    : save.easy ? 'HOLD ' + [['^', '_'], ['LEFT MOUSE BUTTON', 'RIGHT MOUSE BUTTON'], ['Q', 'E']][save.roll][i] : 'ROLL ' + w) + ' TO MATCH THE PLANE IN THE RING';
+};
 function onFx(e, a) {
   switch (e) {
     case 'ring': {
       a.g.t = .001; const x = F.rx(a.g), y = F.ry(a.g), c = RING[a.g.k].map(v => v * 255 | 0), col = c[0] << 16 | c[1] << 8 | c[2];
       for (let i = 0; i < 14; i++) { const q = i / 14 * 6.283; spawn(x + Math.cos(q) * a.g.r, y + Math.sin(q) * a.g.r, a.g.s, Math.cos(q) * 9, Math.sin(q) * 9, F.v * .7, .5, .5, i & 1 ? col : 0xffffff); }
       snd.sfx('ring', a.m);
-      if (a.perfect) { snd.sfx('perfect'); pop('PERFECT!', '+200', C.gold); }
+      if (a.posed && !a.match) { snd.sfx('no'); pop('WRONG ANGLE', '+50', C.red); }
+      else if (a.perfect) { snd.sfx('perfect'); if (!a.posed) pop('PERFECT!', '+200', C.gold); }
       break;
     }
-    case 'trick': if (a.name) { pop(a.name + '!', '+' + num(a.pts), F.zone ? C.green : C.white); snd.sfx('trick'); } break;
+    case 'trick':
+      pop(a.name + (a.stale > 1 ? '' : '!'), '+' + num(a.pts), a.pose ? C.green : a.stale > 1 ? C.dim : F.zone ? C.green : C.white); snd.sfx(a.stale > 1 ? 'move' : 'trick');
+      if (a.stale === 2 && !toldStale) { toldStale = 1; banner = { a: 'REPEATS PAY LESS. MATCH A RING TO REFRESH', t: 0, hint: 1 }; }
+      break;
     case 'bank': if (a.p >= 500) { toast = { t: '+' + num(a.p), a: 0 }; snd.sfx('bank'); } break;
     case 'miss': snd.sfx('miss'); break;
     case 'rotate': banner = { a: `TAP ${save.flip ? 'S' : 'W'} TO LIFT OFF`, t: 0, hint: 1 }; break;
@@ -120,7 +130,7 @@ function onFx(e, a) {
     case 'touch': burst(8, F.x, F.y - 1.6, F.s, 6, .5, .5, [0xd0ba80, 0xffffff], F.v * .8); snd.sfx('move'); break;
     case 'reset': flash = [1, 1, 1, 1]; resetEye(); banner = { a: 'BACK ON COURSE', t: 0, hint: 1 }; break;
     case 'zone': if (a) snd.sfx('zone'); break;
-    case 'hint': banner = { a: a.replace('{STEER}', save.easy ? 'FLY THROUGH THE RINGS' : 'W / S: PITCH    A / D: TURN').replace('{ROLL}', (save.easy ? ['TAP ^ OR _ ARROW: ROLL    SPACE: LOOP', 'FLICK THE MOUSE: ROLL    SPACE: LOOP', 'TAP Q OR E: ROLL    SPACE: LOOP'] : ['HOLD ^ OR _ ARROW TO ROLL', 'SWIPE THE MOUSE SIDEWAYS TO ROLL', 'HOLD Q OR E TO ROLL'])[save.roll]), t: 0, hint: 1 }; break;
+    case 'hint': banner = { match: /INVERT|LEFT|RIGHT/.test(a), a: a.replace('{STEER}', save.easy ? 'FLY THROUGH THE RINGS' : 'W / S: PITCH    A / D: TURN').replace(/{(INVERT|LEFT|RIGHT)}/, (_, w) => matchHint(w)).replace('{ROLL}', (save.easy ? ['TAP ^ OR _ ARROW: ROLL    SPACE: LOOP', 'FLICK THE MOUSE: ROLL    SPACE: LOOP', 'TAP Q OR E: ROLL    SPACE: LOOP'] : ['HOLD ^ OR _ ARROW TO ROLL', 'SWIPE THE MOUSE SIDEWAYS TO ROLL', 'HOLD Q OR E TO ROLL'])[save.roll]), t: 0, hint: 1 }; break;
     case 'crash':
       shake = 1; flash = [1, .9, .7, .5]; snd.sfx('crash');
       burst(46, F.x, F.y, F.s, 22, .9, 1.1, a.k === 'water' ? [0x4c98dc, 0xa8e0f4, 0xffffff] : [0xf48028, 0xfcd040, 0xf4f4ec, 0x50566c], F.v * .5);
@@ -247,6 +257,10 @@ function course(dt) {
     else if (i === F.ri) w += Math.round(2 + 2 * Math.sin(T * 9)); // the next ring pulses
     basis(0, 0, T * (i & 1 ? .6 : -.6), B);
     R.put(M.ring, F.rx(g), F.ry(g), g.s, B, k, c[0], c[1], c[2], w, 1);
+    if (g.pose !== null && g.st !== 1) { // the attitude to fly through with; green once you have it
+      const ok = i === F.ri && F.matches(g.pose), t = g.st ? c : ok ? [.35, 1, .45] : [1, 1, 1];
+      basis(0, 0, g.pose, B); R.put(M.pose, F.rx(g), F.ry(g), g.s, B, g.r * .8, t[0], t[1], t[2], ok ? 3.6 : .6, 0);
+    }
   }
   for (const o of L.obs) {
     if (o.s < near || o.s > far) continue;
@@ -278,6 +292,7 @@ function hud() {
   text('LEVEL ' + run.n, W / 2, 6, C.cream, 1, .5); bar(bx, 17, bw, 4, f, C.gold); rect(bx + bw * f - 1, 14, 3, 10, C.ink); rect(bx + bw * f, 15, 1, 8, C.white);
   for (let i = 0; i < p.hull; i++) text('[', W - 8 - (p.hull - i) * 11, 7, i < F.hull ? (F.inv > 0 && T * 10 & 1 ? C.white : C.red) : 0x3a3e68);
   text(F.st.hit + '/' + L.rings.length, W - 8, 19, C.gold, 1, 1); text('\\', W - 12 - width(F.st.hit + '/' + L.rings.length), 19, C.gold, 1, 1);
+  text(F.st.poses + '/' + poseCount(), W - 8, 31, RINGC, 1, 1); text('MATCHED', W - 12 - width(F.st.poses + '/' + poseCount()), 31, C.cream, 1, 1, 0);
   // boost
   const by = H - 15;
   text(']', 8, by, F.boosting ? C.white : C.blue); bar(19, by + 1, 62 * Math.min(1.5, p.bst), 5, F.boost, F.boosting ? C.white : F.boost > .25 ? C.blue : C.orange, p.bst);
@@ -305,6 +320,12 @@ function attitude(cx, cy) {
     const h = -j * cb - i * sb + p; // height above the horizon in the pilot's frame
     rect(cx + i * 2 - 1, cy + j * 2 - 1, 2, 2, q > 45 ? C.ink : Math.abs(h) < .55 ? C.white : h > 0 ? 0x58a8f0 : 0x98683c);
   }
+  const g = F.target; // where the wings have to go for the next ring
+  if (g && (g.s - F.s) / F.v < 4) {
+    const a = g.pose - Math.atan2(sb, cb), c = Math.cos(a), n = Math.sin(a), col = F.matches(g.pose) ? C.green : RINGC;
+    for (let i = -12; i <= 12; i += 2) rect(cx + i * c - 1, cy + i * n - 1, 2, 2, col);
+    for (let i = 2; i <= 6; i += 2) rect(cx + i * n - 1, cy - i * c - 1, 2, 2, col); // fin
+  }
   rect(cx - 7, cy - 1, 5, 2, C.gold); rect(cx + 3, cy - 1, 5, 2, C.gold); rect(cx - 1, cy - 1, 2, 2, C.gold);
 }
 /** When the next ring is out of view, a small marker sits on the edge of the screen it lies beyond. */
@@ -331,7 +352,7 @@ function popups(dt) {
   }
   if (toast) { toast.a += dt; if (toast.a > 1.3) toast = null; else text(toast.t, 8, 38 - Math.min(1, toast.a * 6) * 2, toast.a < .1 ? C.white : C.green, 1); }
   if (banner) {
-    banner.t += dt; const b = banner, life = b.hint ? 2.4 : 3.2;
+    banner.t += dt; const b = banner, life = b.match ? 3.7 : b.hint ? 2.4 : 3.2;
     if (b.t > life) banner = null;
     else {
       const k = smooth(0, .25, b.t) * (1 - smooth(life - .25, life, b.t)), y = H * (b.hint ? (tips && F.rolling ? .45 : .7) : .3), h = (b.hint ? 17 : 38) * k;
@@ -345,7 +366,7 @@ const keyRows = () => {
   const look = [m ? 'ARROWS' : 'MOUSE', cam];
   if (save.easy) return [
     [save.roll === ROLL.QE ? 'WASD / ARROWS' : 'W A S D', 'STEER. IT LEVELS OUT BY ITSELF'],
-    m ? ['MOUSE', 'FLICK: BARREL ROLL'] : [save.roll === ROLL.QE ? 'Q / E' : 'ARROWS ^ _', 'TAP: BARREL ROLL  HOLD: KNIFE EDGE'],
+    m ? ['MOUSE', 'FLICK: ROLL  HOLD BUTTON: KNIFE EDGE'] : [save.roll === ROLL.QE ? 'Q / E' : 'ARROWS ^ _', 'TAP: BARREL ROLL  HOLD: KNIFE EDGE'],
     ['SPACE', 'LOOP (WITH NOSE DOWN: OUTSIDE LOOP)'],
     ['F', 'HOLD: FLY INVERTED'], ['SHIFT', 'BOOST'], look,
   ];
@@ -369,6 +390,7 @@ const modeItem = () => ({ t: 'MODE', v: save.easy ? 'EASY' : 'NORMAL', adj: 1, g
 const rollItem = () => ({ t: 'ROLL WITH', v: ['ARROWS', 'MOUSE', 'Q / E'][save.roll], adj: 1, go: d => { save.roll = (save.roll + d + 3) % 3; store(); } });
 const flipItem = () => ({ t: 'W KEY', v: save.flip ? 'DIVES' : 'CLIMBS', adj: 1, go: () => { save.flip = !save.flip; store(); } });
 
+const poseCount = () => L.rings.filter(g => g.pose !== null).length, RINGC = 0xc890ff;
 const screens = {
   title() {
     const { W, H } = R, wide = wideView(), w = 158, x = wide ? 14 : W / 2 - w / 2, y = Math.round(Math.min(H * .41, H - 158));
@@ -425,7 +447,7 @@ const screens = {
     panel(x, y, w, 158);
     text('LEVEL ' + run.n + ' CLEAR!', x + w / 2, y + 9, C.gold, 2, .5);
     const row = (i, t, v, c = C.white) => { if (a.t > i * .14) { text(t, x + 12, y + 32 + i * 12, C.cream); text(v, x + w - 12, y + 32 + i * 12, c, 1, 1); } };
-    row(0, 'RINGS', st.hit + '/' + L.rings.length); row(1, 'PERFECT', st.perfect); row(2, 'TRICKS', st.tricks);
+    row(0, 'RINGS', st.hit + '/' + L.rings.length); row(1, 'MATCHED', st.poses + '/' + poseCount(), RINGC); row(2, 'TRICKS', st.tricks);
     row(3, 'BEST CHAIN', num(st.best)); row(4, 'LEVEL SCORE', num(a.sc * smooth(.5, 1.3, a.t)), C.gold); row(5, 'PRIZE MONEY', '$' + num(a.cash), C.green);
     if (a.t > 1.2) {
       const nm = ['NO MEDAL', 'BRONZE', 'SILVER', 'GOLD'][a.k], c = [C.dim, C.bronze, C.silver, C.gold][a.k];

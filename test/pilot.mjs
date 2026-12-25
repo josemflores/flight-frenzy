@@ -4,14 +4,14 @@ import { clamp } from '../src/level.js';
 
 const LEAD = .24; // people anticipate their own reaction time
 
-export function keyboardPilot({ delay = .13, rate = .07, sloppy = 0, rnd = Math.random } = {}) {
+export function keyboardPilot({ delay = .13, rate = .07, sloppy = 0, poses = true, rnd = Math.random } = {}) {
   let next = 0, held = { pitch: 0, yaw: 0, roll: 0 }, aim = null, wob = [0, 0];
   const queue = [], acc = { pitch: 0, yaw: 0, roll: 0 };
   return f => {
     if (f.t >= next) {
       next = f.t + rate;
       if (aim !== f.ri) { aim = f.ri; wob = [(rnd() - .5) * sloppy, (rnd() - .5) * sloppy]; } // misjudges each ring a bit
-      const want = decide(f, wob), keys = {};
+      const want = decide(f, wob, poses), keys = {};
       for (const q in want) { // turn "how much" into taps
         acc[q] = clamp(acc[q] + clamp(want[q], -1, 1), -1.2, 1.2);
         keys[q] = acc[q] > .5 ? 1 : acc[q] < -.5 ? -1 : 0; acc[q] -= keys[q];
@@ -24,7 +24,7 @@ export function keyboardPilot({ delay = .13, rate = .07, sloppy = 0, rnd = Math.
 }
 
 /** The same person in easy mode: steers at the ring, holds roll for a narrow gate. */
-export function easyPilot({ sloppy = 0, rnd = Math.random } = {}) {
+export function easyPilot({ sloppy = 0, poses = true, rnd = Math.random } = {}) {
   let aim = null, wob = [0, 0], next = 0, held = {}; const queue = [];
   return f => {
     if (f.t >= next) {
@@ -33,7 +33,7 @@ export function easyPilot({ sloppy = 0, rnd = Math.random } = {}) {
       if (g) {
         const eta = Math.max(.12, (g.s - f.s) / f.v), ph = (f.t + eta) * g.w + g.ph, lead = .13 + 1 / f.agi, key = (d, v) => (Math.abs(d - v * lead) < 1.2 ? 0 : Math.sign(d - v * lead));
         w.yaw = key(g.x + (g.ax || 0) * Math.sin(ph) + wob[0] - f.x, f.vx); w.pitch = key(g.y + (g.ay || 0) * Math.sin(ph) + wob[1] - f.y, f.vy);
-        if (g.k === 1 && eta < .7) w.roll = 1;
+        if (poses && g.pose !== null && eta < .8) { if (g.pose === Math.PI) w.inv = true; else w.roll = Math.sign(g.pose); }
       }
       queue.push([f.t + .13, w]);
     }
@@ -42,7 +42,7 @@ export function easyPilot({ sloppy = 0, rnd = Math.random } = {}) {
   };
 }
 
-function decide(f, wob) {
+function decide(f, wob, poses) {
   const { B, L, p } = f, R = L.rings;
   if (f.grounded) return { pitch: 1, yaw: 0, roll: 0 };
   let g = R[f.ri];
@@ -59,6 +59,7 @@ function decide(f, wob) {
   const dot = i => e[0] * B[i] + e[1] * B[i + 1] + e[2] * B[i + 2];
   // Pitch and yaw point the nose, roll keeps the wings level, or on edge for a narrow gate.
   let bank = -Math.atan2(f.sinBank, f.cosBank);
-  if (g && g.k === 1 && (g.s - f.s) / f.v < .8) bank = Math.atan2(Math.abs(f.cosBank) * (f.sinBank < 0 ? -1 : 1), Math.abs(f.sinBank)); // knife edge
+  const t = poses && f.target; // roll to the attitude shown in the ring, in good time
+  if (t && (t.s - f.s) / f.v < (t.pose === Math.PI ? 1.8 : 1.2)) { bank += t.pose; if (t.pose < Math.PI && Math.abs(bank) > Math.PI) bank -= Math.sign(bank) * 2 * Math.PI; }
   return { pitch: dot(3) * 2.4 / p.pr, yaw: dot(0) * 2.4 / p.yr, roll: (bank - f.P * LEAD) * 3 / p.rr };
 }

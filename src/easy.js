@@ -82,12 +82,12 @@ export class EasyFlight extends Flight {
       if (Math.abs(this.ra) >= TAU) {
         const n = ++this.rn;
         if (this.loop) this.loop.rolls++;
-        if (this.rq) { this.ra -= this.rd * TAU; this.rq = 0; }
+        if (this.rq && n < 3) { this.ra -= this.rd * TAU; this.rq = 0; }
         else {
-          this.ra = 0; this.rm = 0;
+          this.ra = 0; this.rm = 0; this.rq = 0;
           if (n === 1) this.add('roll', 'BARREL ROLL', TRICK_PTS.roll);
           else if (n === 2) this.add('dbl', 'DOUBLE ROLL', TRICK_PTS.dbl);
-          else this.add('tpl', n === 3 ? 'TRIPLE ROLL' : n + 'X ROLL', TRICK_PTS.tpl);
+          else this.add('tpl', 'TRIPLE ROLL', TRICK_PTS.tpl); // three at most, then it has to be started again
         }
       }
     }
@@ -115,7 +115,7 @@ export class EasyFlight extends Flight {
     if (this.grounded || this.lift) return;
     this.P = this.rm === 0 || this.rm === 2 ? 0 : 9; this.Q = this.loop ? 9 : 0;
     this.holds(dt, this.cosBank, this.loop ? 1 : this.B[7]);
-    this.busy = !!this.loop || this.rm !== 0;
+    this.busy = !!this.loop || (this.rm !== 0 && this.fresh(this.rm === 2 ? 'hold' : 'spin'));
     this.busyT = this.busy ? this.busyT + dt : 0;
     this.prog = this.loop ? ['LOOP', Math.min(1, this.loop.a / TAU)] : this.rm === 4 ? ['ROLL', Math.min(1, Math.abs(this.ra) / TAU)] : null;
   }

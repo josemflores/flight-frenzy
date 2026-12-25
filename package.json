@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "esbuild --servedir=. --serve=8000",
     "build": "node build.mjs",
-    "test": "node test/input.mjs && node test/tricks.mjs && node test/easy.mjs && node test/bot.mjs"
+    "test": "node test/input.mjs && node test/tricks.mjs && node test/easy.mjs && node test/pose.mjs && node test/bot.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

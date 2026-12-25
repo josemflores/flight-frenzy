@@ -330,9 +330,19 @@ function letter(ch) {
   return { v, o: [5.5, 8, 2], s: 1 / 14, dens: 2 };
 }
 
+/** Flat plane outline for the middle of a ring. Fin up, wheels down, so every attitude reads at a glance. */
+function pose() {
+  const v = new Vox(31, 17, 2), c = v.cx, p = P.glow;
+  v.mbox(0, 7, 0, 15, 8, 1, p); v.mbox(0, 9, 0, 9, 9, 1, p);        // wing
+  v.ell(c, 7, .5, 3.2, 3.6, 2, p);                                  // body
+  v.box(c - 1, 9, 0, c + 1, 16, 1, p); v.mbox(0, 13, 0, 5, 14, 1, p); // fin and tailplane
+  for (const q of [-4, 4]) { v.line(c + q * .5, 4, 0, c + q, 1, 0, p); v.line(c + q * .5, 4, 1, c + q, 1, 1, p); v.box(c + q - 1, 0, 0, c + q + 1, 2, 1, p); }
+  return { v, o: [c + .5, 8, 1], s: 1 / 15.5 };                     // half span = 1 unit, scaled per ring
+}
+
 export const LOGO = ['FLIGHT', 'FRENZY'];
 const list = {
-  trainer, biplane, racer, warbird, jet, gear, prop, ring, pylon, balloon, barn, mill, blades, mast, blimp, arch,
+  trainer, biplane, racer, warbird, jet, gear, prop, ring, pose, pylon, balloon, barn, mill, blades, mast, blimp, arch,
   pine: pineTree, oak: oakTree, bush, house, silo, cloudA: () => cloud(5), cloudB: () => cloud(8), cow, bale, ctower, shed, stand, sock,
 };
 for (const ch of new Set(LOGO.join(''))) list['L' + ch] = () => letter(ch);
